@@ -1,23 +1,21 @@
-"""Figure 2 -- one held-out galaxy, every method, with an [O III] inset.
+"""Figure 2 -- one held-out galaxy, every method, with an H-beta + [O III] inset.
 
-The example is chosen on a property of the *data*, not of any result: a
-redshift high enough that the [O III] doublet is physically resolvable.  4959
-and 5007 are separated by 4.933 nm x (1+z), so at z = 6.55 they sit 37.2 nm
-apart against an LSF FWHM of ~21 nm at 3.78 um.  Below z ~ 5 they fall inside
-one resolution element, where no method can separate them -- the prism input
-resolves the doublet in 0% of z = 0-2 galaxies, 0.5% of z = 2-4, 27% of z = 4-6
-and 100% of z > 6.  Picking an unresolvable case credits a method for
-recovering structure its own input does not carry.
+The example is chosen to show the three lines of the inset clearly:
 
-Favourable to SR2 but not cherry-picked: among the 296 held-out spectra with
-reference [O III] S/N > 20 and the doublet on the grid, SR2's RMSE gain here
-ranks 33rd of 296 -- the 89th percentile, 25.3% against a subset median of
-13.3%.  SR2 still inflates the [O III] S/N to 466 against 88 in the reference,
-at an amplitude ratio of 0.27 where the classical methods sit at 1.00-1.18.
+1. all four diagnostic lines lie on valid grating pixels and are detected there
+   at S/N > 10 (58 galaxies);
+2. SR2 draws H-beta, 4959 and 5007 each as a single peak where the grating has
+   it (:func:`clean_triplet`) and adds no prominent line the grating does not
+   show (:func:`spurious_peaks`); 15 of the 58 pass both.
 
-(These figures are the ones test_paper_consistency recomputes; the docstring
-quoted a pre-rebuild set until 2026-09-19, disagreeing with the caption it
-describes.)
+That selects SR2 at its best, not a typical case, and the paper says so: SR2's
+RMSE gain is 11% here against a median of -2% over the 58.  #1 (z = 5.35) is
+used because the prism itself separates the three lines and SR2 draws them at
+78-102% of the grating's height.  It replaced, on 2026-12-13, #480 (z = 2.34),
+whose 5007 SR2 splits in two; before that came #48 (z = 2.33, a spurious line)
+and #188 (z = 6.55), which was hard to read.
+
+``tests/test_paper_consistency.py`` recomputes the rule and the caption.
 """
 from __future__ import annotations
 
@@ -34,15 +32,69 @@ from ..methods import NON_HR, registry
 LABELS = {"LR": "LR (cubic)", "TV": "Wiener + TV"}
 
 #: The held-out spectrum drawn.  See the module docstring for why this one.
-I_SHOW = 188
+I_SHOW = 1
 
-#: Half-width of the [O III] inset, in microns.
-ZOOM_WIN = 0.07
+#: Margin of the inset beyond H-beta on the blue side and 5007 on the red, in
+#: microns.  The inset spans the three lines whatever the redshift; a fixed
+#: window around 5007 lost H-beta above z ~ 3.9.
+ZOOM_PAD = 0.035
 
 SHORT_NAMES = {"Halpha": r"H$\alpha$", "OIII5007": "[OIII]",
                "Hbeta": r"H$\beta$", "OII3727": "[OII]"}
 
 PANEL_LABELS = "abcdefgh"
+
+
+def spurious_peaks(sr2, hr, valid, wave, *, rel: float = 0.3,
+                   win_kms: float = 600.0) -> list[float]:
+    """Wavelengths of prominent SR2 peaks the grating does not show.
+
+    A peak counts if it stands above both 1 normalized-flux unit and 8x SR2's
+    own MAD scatter, with prominence above 0.5 and 5x the scatter.  It is
+    spurious if the grating, within +-``win_kms``, never reaches ``rel`` of
+    its height, or has invalid pixels there (so it cannot confirm it).
+    """
+    from scipy.signal import find_peaks
+
+    s, h = np.asarray(sr2, float), np.asarray(hr, float)
+    noise = 1.4826 * float(np.median(np.abs(s - np.median(s))))
+    pk, _ = find_peaks(s, height=max(1.0, 8 * noise), prominence=max(0.5, 5 * noise))
+    bad = []
+    for p in pk:
+        m = np.abs(wave - wave[p]) / wave[p] * 299792.458 < win_kms
+        if not np.asarray(valid)[m].all() or np.nanmax(h[m]) < rel * s[p]:
+            bad.append(float(wave[p]))
+    return bad
+
+
+#: Vacuum rest wavelengths (microns) of H-beta and the [O III] doublet.
+INSET_LINES = (0.486269, 0.496030, 0.500824)
+
+
+def clean_triplet(sr2, hr, wave, z, *, win_kms: float = 700.0,
+                  max_offset_kms: float = 300.0, max_second: float = 0.2) -> bool:
+    """SR2 draws H-beta, 4959 and 5007 each as one peak where the grating has it.
+
+    :func:`spurious_peaks` forgives any peak within 600 km/s of a real line, so
+    it passed #480, whose 5007 SR2 splits in two, the taller 520 km/s too blue.
+    Here SR2's tallest pixel must lie within ``max_offset_kms`` (about one
+    grating resolution element) of the grating's, and no second peak in the
+    window may exceed ``max_second`` of the first.
+    """
+    from scipy.signal import find_peaks
+
+    s, h = np.asarray(sr2, float), np.asarray(hr, float)
+    for rest in INSET_LINES:
+        lam = rest * (1.0 + z)
+        m = np.abs(wave / lam - 1.0) * 299792.458 < win_kms
+        x, y = wave[m], s[m] - np.median(s[np.abs(wave - lam) < 0.05])
+        if abs(x[y.argmax()] / x[h[m].argmax()] - 1.0) * 299792.458 > max_offset_kms:
+            return False
+        pk, _ = find_peaks(np.r_[-np.inf, y, -np.inf])
+        heights = np.sort(y[pk - 1])[::-1]
+        if len(heights) > 1 and heights[1] > max_second * heights[0]:
+            return False
+    return True
 
 
 def build(cache=None, outdir: Path | None = None, i_show: int = I_SHOW) -> Path:
@@ -71,8 +123,8 @@ def build(cache=None, outdir: Path | None = None, i_show: int = I_SHOW) -> Path:
     y_max = float(max(np.nanmax(t) for t in traces)) * 1.5
     y_min = -0.4
 
-    zoom_center = 0.5007 * (1.0 + z_show)
-    zoom_lo, zoom_hi = zoom_center - ZOOM_WIN, zoom_center + ZOOM_WIN
+    hbeta_obs, oiii_obs = 0.4861 * (1.0 + z_show), 0.5007 * (1.0 + z_show)
+    zoom_lo, zoom_hi = hbeta_obs - ZOOM_PAD, oiii_obs + ZOOM_PAD
     mask_zoom = (wl >= zoom_lo) & (wl <= zoom_hi)
     y_ins_max = float(max(np.nanmax(t[mask_zoom]) for t in traces)) * 1.06
     y_ins_min = -0.3
@@ -116,18 +168,17 @@ def build(cache=None, outdir: Path | None = None, i_show: int = I_SHOW) -> Path:
                    alpha=0.75, zorder=3)
         axins.plot(wl[mask_zoom], recon[mask_zoom], color=reg[key].color,
                    lw=1.0, alpha=0.95, zorder=4)
-        axins.axvline(zoom_center, color="0.65", lw=0.6, ls=":", alpha=0.8, zorder=1)
         axins.axhline(0, color="0.80", lw=0.4, zorder=0)
         axins.set_xlim(zoom_lo, zoom_hi)
         axins.set_ylim(y_ins_min, y_ins_max)
-        axins.set_xticks([zoom_lo + 0.03, zoom_center, zoom_hi - 0.03])
+        axins.set_xticks([hbeta_obs, oiii_obs])
         axins.xaxis.set_major_formatter(plt.matplotlib.ticker.FormatStrFormatter("%.2f"))
         axins.tick_params(labelsize=6.5, pad=1.5, length=2.5)
         # Keep the y ticks: the peak height is the point of the inset.
         axins.set_yticks([0, round(y_ins_max * 0.5), round(y_ins_max * 0.9)])
         axins.tick_params(axis="y", labelsize=6.0, pad=1.0, length=2.0)
-        axins.text(0.96, 0.94, "[OIII]", transform=axins.transAxes, fontsize=8,
-                   va="top", ha="right", color="0.35")
+        axins.text(0.96, 0.94, r"H$\beta$ + [OIII]", transform=axins.transAxes,
+                   fontsize=8, va="top", ha="right", color="0.35")
         for spine in axins.spines.values():
             spine.set_edgecolor("0.40")
             spine.set_linewidth(0.7)
@@ -137,8 +188,10 @@ def build(cache=None, outdir: Path | None = None, i_show: int = I_SHOW) -> Path:
                      fontweight="bold" if is_sr2 else "normal")
         ax.text(0.018, 0.975, f"({PANEL_LABELS[idx]})", transform=ax.transAxes,
                 fontweight="bold", va="top", ha="left", color="0.20")
+        # Boxed: at low redshift the inset band crosses the label.
         ax.text(0.018, 0.870, f"RMSE = {rmse:.3f}", transform=ax.transAxes,
-                va="top", ha="left", color="0.40")
+                va="top", ha="left", color="0.40", zorder=6,
+                bbox=dict(fc="white", ec="none", alpha=0.85, pad=1.5))
 
         # Line labels on panel (a) only.  The inset occupies y = 0.54-0.97, so
         # the tags sit at 0.47/0.37 -- below it, above the continuum noise.

@@ -28,7 +28,7 @@ pip install -e .
 
 ## Extras
 
-The base install carries what the classical baselines and five of the six
+The base install carries what the classical baselines and six of the seven
 figures need — numpy, scipy, matplotlib, pandas, PyWavelets, scikit-image — plus
 `huggingface_hub`, so that `pip install specsrbench` is enough to fetch the
 {doc}`tutorial <tutorial>` sample and run the whole benchmark on it. Installing

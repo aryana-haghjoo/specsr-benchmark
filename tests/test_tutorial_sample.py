@@ -21,7 +21,8 @@ them is self-evident from the file:
 
 The notebook's *prose* claims are recomputed here too.  A number is only safe if
 a test recomputes it, and that applies to "SR2 ranks last once the scale is
-taken out" exactly as it applies to a table cell -- this project's results
+the classical methods look half again worse in the prism's units" exactly as it
+applies to a table cell -- this project's results
 prose went stale while its guarded table stayed right, twice.
 """
 from __future__ import annotations
@@ -33,7 +34,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from conftest import REPO, SRC, STD_RATIO_HI, STD_RATIO_LO, mae, mae_scalefree, std_ratio
+from conftest import REPO, SRC, STD_RATIO_HI, STD_RATIO_LO, mae, mae_scalefree
 
 CACHE = REPO / "cache_logR_tuned"
 NOTEBOOK = REPO / "tutorials_for_user" / "01_quickstart.ipynb"
@@ -289,61 +290,72 @@ def test_the_tutorial_ships():
 # ── 5. the claims the notebook makes in prose ─────────────────────────────────
 @pytest.fixture(scope="session")
 def scored(sample):
-    """The notebook's own table, recomputed."""
-    recon = sample.reconstruct()
+    """The notebook's own table, recomputed: (MAE, scale-free, MAE in prism units)."""
+    recon, wrong = sample.reconstruct(), sample.reconstruct(scale="prism")
     return {name: (mae(a, sample.x_high, sample.valid),
                    mae_scalefree(a, sample.x_high, sample.valid),
-                   std_ratio(a, sample.x_high, sample.valid))
+                   mae(wrong[name], sample.x_high, sample.valid))
             for name, a in recon.items()}
 
 
-def test_sr2_leads_raw_mae_on_the_sample(scored):
-    best = min(scored, key=lambda k: scored[k][0])
-    assert best == "ML (SR2)", (
-        f"the notebook says SR2 leads raw MAE; on this sample {best} does")
+def test_methods_lie_within_about_two_percent_on_one_scale(scored):
+    """'On one flux scale the eight methods lie within about 2% of one another.'"""
+    m = [v[0] for v in scored.values()]
+    spread = max(m) / min(m) - 1
+    assert spread < 0.03, f"the methods span {spread:.1%} in MAE on the sample"
 
 
-def test_sr2_is_last_scale_free_on_the_sample(scored):
-    """The reversal is the notebook's whole argument; if it stops holding, say so."""
-    worst = max(scored, key=lambda k: scored[k][1])
-    assert worst == "ML (SR2)", (
-        f"the notebook says SR2 ranks last once the scale is taken out; "
-        f"on this sample {worst} does")
+def test_sr2_is_not_first_on_the_sample(scored):
+    """'On these 24 galaxies SR2 is not even first.'"""
+    assert min(scored, key=lambda k: scored[k][0]) != "ML (SR2)", \
+        "SR2 now leads raw MAE on the sample; the notebook says it does not"
 
 
-def test_sr2_falls_outside_the_amplitude_guard(scored):
-    r = scored["ML (SR2)"][2]
-    assert r < STD_RATIO_LO, (
-        f"the notebook flags SR2 as the one method outside the amplitude band; "
-        f"its std_ratio is {r:.3f}, inside [{STD_RATIO_LO}, {STD_RATIO_HI}]")
+def test_prism_units_make_classical_half_again_worse_and_sr2_lead_by_30(scored):
+    rise = [scored[k][2] / scored[k][0] - 1 for k in scored if k != "ML (SR2)"]
+    assert 0.40 <= min(rise) and max(rise) <= 0.65, \
+        f"classical MAE rises by {min(rise):.0%}-{max(rise):.0%} in prism units"
+    best_wrong = min(v[2] for k, v in scored.items() if k != "ML (SR2)")
+    lead = 1 - scored["ML (SR2)"][2] / best_wrong
+    assert 0.25 <= lead <= 0.35, f"in prism units SR2 leads by {lead:.0%}, not roughly 30%"
 
 
-def test_tikhonov_is_the_only_other_method_near_the_edge(scored):
-    """The notebook says Tikhonov sits *just inside* the upper edge, held there."""
-    r = scored["Tikhonov"][2]
-    assert 1.10 < r <= STD_RATIO_HI, (
-        f"Tikhonov's std_ratio is {r:.3f}; the notebook describes it as sitting "
-        f"just inside the upper edge of [{STD_RATIO_LO}, {STD_RATIO_HI}]")
+def test_only_sr2_leaves_the_amplitude_band_and_on_the_high_side(sample):
+    recon = sample.reconstruct()
+    std_in = np.nanstd(np.where(sample.valid, recon["Cubic (LR)"], np.nan))
+    r = {k: np.nanstd(np.where(sample.valid, v, np.nan)) / std_in for k, v in recon.items()}
+    outside = [k for k, v in r.items() if not STD_RATIO_LO <= v <= STD_RATIO_HI]
+    assert outside == ["ML (SR2)"], f"outside the amplitude band: {outside}"
+    assert r["ML (SR2)"] > STD_RATIO_HI, "SR2 is no longer outside the band on the high side"
 
 
-def test_shrinking_a_do_nothing_method_improves_its_mae(sample):
+def test_the_tuner_notes_travel_with_the_sample(sample):
+    assert "tikhonov" in sample.params["failed_guards"]
+    assert "tv" in sample.params.get("vetoed", {}), \
+        "the TV veto is not in the archive; the notebook prints it"
+
+
+def test_mae_minimum_sits_at_the_normalisation_ratio(sample):
     """The notebook's central demonstration, recomputed.
 
-    If this ever stopped being true the notebook would be teaching a trap that
-    does not exist -- and the four guards would have nothing to guard.
+    In the prism's units MAE is minimised near the ratio of the two z-score
+    scales; on the grating's scale, near a gain of one.  If the first stopped
+    holding, the notebook would be teaching a trap that does not exist.
     """
-    nothing = sample.x_low
-    honest = mae(nothing, sample.x_high, sample.valid)
-    shrunk = min(mae(g * nothing, sample.x_high, sample.valid)
-                 for g in np.linspace(0.1, 1.0, 19))
-    assert shrunk < honest * 0.9, (
-        f"shrinking gains only {(honest - shrunk) / honest:.1%}; the notebook "
-        "claims MAE meaningfully rewards it")
+    gains = np.linspace(0.1, 1.5, 29)
+    wrong = sample.reconstruct(["Wiener"], scale="prism")["Cubic (LR)"]
+    right = sample.reconstruct(["Wiener"])["Cubic (LR)"]
+    g_wrong = gains[np.argmin([mae(g * wrong, sample.x_high, sample.valid) for g in gains])]
+    g_right = gains[np.argmin([mae(g * right, sample.x_high, sample.valid) for g in gains])]
+    ratio = float(np.median(sample._d["lo_std"] / sample._d["hi_std"]))
+    assert g_wrong < 0.5 and abs(g_wrong - ratio) < 0.1, \
+        f"prism-unit MAE minimum at {g_wrong:.2f}, normalisation ratio {ratio:.2f}"
+    assert 0.9 <= g_right <= 1.15, f"grating-scale MAE minimum at {g_right:.2f}"
 
 
 def test_scale_free_mae_is_invariant_under_that_rescale(sample):
     """The other half of the demonstration: the corrected metric does not move."""
-    nothing = sample.x_low
+    nothing = sample.reconstruct(["Wiener"])["Cubic (LR)"]
     vals = [mae_scalefree(g * nothing, sample.x_high, sample.valid)
             for g in (0.3, 0.7, 1.0, 1.3)]
     assert np.ptp(vals) < 1e-9, (

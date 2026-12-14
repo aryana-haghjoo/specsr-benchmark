@@ -28,13 +28,13 @@ have a notebook environment already.
    still resolves.
 3. **Running the baselines.** All six classical deconvolvers at the tuned
    parameters, in a few seconds, via {meth}`~specsrbench.sample.Sample.reconstruct`.
-4. **Scoring.** {func}`~specsrbench.metrics.mae`,
-   {func}`~specsrbench.metrics.mae_scalefree` and
-   {func}`~specsrbench.metrics.std_ratio` side by side — and the reversal
-   between the first two that this paper is named after.
+4. **Scoring.** {func}`~specsrbench.metrics.mae` and
+   {func}`~specsrbench.metrics.mae_scalefree` on one flux scale, beside MAE in
+   the prism's own units — where SR2 appears to lead by 30% for no reason that
+   has to do with reconstruction.
 5. **The trap, demonstrated.** Take a method that does nothing, multiply it by a
-   constant, and watch MAE improve by a quarter while the scale-free metric does
-   not move at all. Run live, not asserted.
+   constant, and watch where MAE puts its minimum in each set of units, while the
+   scale-free metric does not move at all. Run live, not asserted.
 6. **The four guards.** What each one catches that the others cannot.
 7. **Your own spectrum.** Pointing the deconvolvers at data of your own, and the
    one check to run before trusting the output.

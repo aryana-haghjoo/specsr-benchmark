@@ -1,4 +1,4 @@
-"""Figure 6 -- reconstruction error against redshift, and why it has that shape.
+"""Figure 7 -- reconstruction error against redshift, and why it has that shape.
 
 Six equal-count redshift bins (~95 galaxies each), plotted at each bin's median
 redshift with bootstrap error bars.  Equal-count rather than equal-width: the
@@ -16,10 +16,13 @@ Three panels, because raw MAE by itself answers the wrong question:
     galaxies get fainter at high z the reference's own noise takes a growing
     share of its unit variance, and every method's error rises with it.
 (b) Scale-free MAE, the Table 1 metric, which shrinkage cannot improve.
-(c) The amplitude ratio, sigma_method / sigma_HR over the bin's valid pixels.
+(c) The median integrated line-flux ratio F_method / F_HR of the four
+    diagnostic lines (reference S/N > 5), the amplitude diagnostic that
+    survives putting every method on one flux scale (see
+    :func:`specsrbench.metrics.line_flux_ratio`).
 
-Together they show that the gap between SR2 and the classical cluster in (a) is
-the amplitude gap in (c), not a reconstruction advantage: in (b) it closes.
+Together they show that no method separates from the others at any redshift,
+and that SR2 loses the most line flux at low redshift, where lines are bright.
 
 Every quantity uses the ``valid`` mask and the per-spectrum averaging of
 Table 1.  An earlier version pooled all pixels including the 3% where the
@@ -33,8 +36,8 @@ import numpy as np
 
 from .. import paths, style
 from ..data import load_cache
-from ..methods import LINES, NON_HR, registry
-from ..metrics import bootstrap_std, mae_by_spectrum, mae_scalefree_by_spectrum, std_ratio
+from ..methods import LINES, NON_HR, line_keys, registry
+from ..metrics import bootstrap_std, line_flux_ratio, mae_by_spectrum, mae_scalefree_by_spectrum
 
 N_ZBINS = 6
 #: Lines closer than this to either end of the grid are not counted as inside
@@ -79,6 +82,7 @@ def compute(cache, n_bins: int = N_ZBINS) -> dict:
     z = np.asarray(cache.z, dtype=np.float64)
     x, valid = cache.x_high, cache.valid
     edges, idx = bin_index(z, n_bins)
+    fit_label = {k: m.label for k, m in registry().items()}
 
     per_mae = {k: mae_by_spectrum(cache.arrays[k], x, valid) for k in NON_HR}
     per_sf = {k: mae_scalefree_by_spectrum(cache.arrays[k], x, valid) for k in NON_HR}
@@ -102,7 +106,8 @@ def compute(cache, n_bins: int = N_ZBINS) -> dict:
             res["mae_err"][k].append(bootstrap_std(per_mae[k][s]))
             res["sf"][k].append(float(np.mean(per_sf[k][s])))
             res["sf_err"][k].append(bootstrap_std(per_sf[k][s]))
-            res["amp"][k].append(std_ratio(cache.arrays[k][s], x[s], valid[s]))
+            res["amp"][k].append(line_flux_ratio(cache.fits, fit_label[k],
+                                                 line_keys(), rows=s))
     res["line_changes"] = line_count_changes(float(cache.wl_high.min()),
                                              float(cache.wl_high.max()))
     return res
@@ -152,8 +157,8 @@ def build(cache=None, outdir: Path | None = None) -> Path:
     for k in NON_HR:
         axes[2].plot(zm, r["amp"][k], marker="o", ms=4, lw=1.4, color=reg[k].color)
     axes[2].axhline(1.0, color="k", lw=0.8, ls="-", zorder=1)
-    axes[2].set_ylabel(r"$\sigma_\mathrm{method}/\sigma_\mathrm{HR}$")
-    axes[2].set_ylim(0, 1.3)
+    axes[2].set_ylabel(r"$F_\mathrm{method}/F_\mathrm{HR}$")
+    axes[2].set_ylim(0, 1.6)
     axes[2].set_xlabel("Redshift (median of each bin)")
     axes[2].set_xlim(x_min, x_max)
 
@@ -182,6 +187,6 @@ def build(cache=None, outdir: Path | None = None) -> Path:
     print("scale-free MAE\n" + sf.to_string(index=False))
     amp = pd.DataFrame({"z range": r["labels"],
                         **{reg[k].label: np.round(r["amp"][k], 2) for k in NON_HR}})
-    print("amplitude ratio\n" + amp.to_string(index=False))
+    print("line-flux ratio\n" + amp.to_string(index=False))
     print(f"Saved → {out}")
     return out

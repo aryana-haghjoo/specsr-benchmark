@@ -116,7 +116,7 @@ AS_PUBLISHED = {
 # `multiprocessing.Pool`.  On fork, a worker inherits whatever the parent had
 # set by the time the pool was created, which is after `_load()` has run.
 E = WAVE = SIGMA_PIX = KERNEL_SRC = None
-X_LOW = X_HIGH = VALID = Z = HI_M = HI_S = MF_LINES = None
+X_LOW = X_HIGH = VALID = Z = HI_M = HI_S = LO_M = LO_S = MF_LINES = None
 
 
 def is_emission_template(name):
@@ -134,7 +134,7 @@ def is_emission_template(name):
 def _load():
     """Read this stage's inputs into the module globals."""
     global E, WAVE, SIGMA_PIX, KERNEL_SRC, X_LOW, X_HIGH, VALID, Z
-    global HI_M, HI_S, MF_LINES
+    global HI_M, HI_S, LO_M, LO_S, MF_LINES
     # Imported here rather than at module scope: specsr is an optional extra,
     # and only this stage needs its line list.
     from specsr.models.lines import LINE_LIST_REST_AA
@@ -148,6 +148,8 @@ def _load():
     Z = np.asarray(E["z_true"], dtype=np.float64)
     HI_M = np.asarray(E["hi_mean"], dtype=np.float64)
     HI_S = np.asarray(E["hi_std"], dtype=np.float64)
+    LO_M = np.asarray(E["lo_mean"], dtype=np.float64)
+    LO_S = np.asarray(E["lo_std"], dtype=np.float64)
     MF_LINES = np.asarray(
         [w for n, w in LINE_LIST_REST_AA if is_emission_template(n)],
         dtype=np.float32) * 1e-4
@@ -176,6 +178,11 @@ def _tv(s, **k):
 def _mf(a, **k):
     s, z = a
     return C.matched_filter(s, WAVE, z, MF_LINES, SIGMA_PIX, **k)
+
+
+def to_ref(a):
+    """A prism-unit output on the reference's scale (:func:`C.to_reference_scale`)."""
+    return C.to_reference_scale(a, LO_M, LO_S, HI_M, HI_S)
 
 
 def run(label, fn, arrs, **kw):
@@ -263,9 +270,18 @@ def main(argv=None) -> int:
     tv = run("Wiener + TV", _tv, wiener, **TUNED["tv"])
     mf = run("Wiener + MF", _mf, list(zip(wiener, Z)), **TUNED["mf"])
 
-    for n, a in [("wiener", wiener), ("tikhonov", tikh), ("rl", rl),
-                 ("sparse", sparse), ("tv", tv), ("mf", mf)]:
+    # Every method runs in the prism's units -- the input it is given -- and
+    # is saved on the reference's scale, the unit it is scored in.  TV and MF
+    # are built on the prism-unit Wiener output above, so they convert once,
+    # here, like everything else.
+    cubic = to_ref(X_LOW)
+    wiener, tikh, rl, sparse, tv, mf = (to_ref(a) for a in
+                                        (wiener, tikh, rl, sparse, tv, mf))
+    for n, a in [("cubic", cubic), ("wiener", wiener), ("tikhonov", tikh),
+                 ("rl", rl), ("sparse", sparse), ("tv", tv), ("mf", mf)]:
         np.save(OUT / f"{n}_cache.npy", a.astype(np.float32))
+    # The moments the conversion used, so a test can redo it from x_low.npy.
+    np.savez(OUT / "scale.npz", lo_mean=LO_M, lo_std=LO_S, hi_mean=HI_M, hi_std=HI_S)
 
     print("\nas-published parameters (for comparison):")
     ap_w = run("Wiener", _w, X_LOW, **AS_PUBLISHED["wiener"])
@@ -276,6 +292,7 @@ def main(argv=None) -> int:
         "Sparse": run("Sparse", _sp, X_LOW, **AS_PUBLISHED["sparse"]),
         "Wiener + TV": run("Wiener + TV", _tv, ap_w, **AS_PUBLISHED["tv"]),
     }
+    ap = {k: to_ref(v) for k, v in ap.items()}
 
     nrm = lambda a: (np.asarray(a, dtype=np.float64) - HI_M) / HI_S  # noqa: E731
     rows = [stats(n, a) for n, a in [
@@ -285,7 +302,7 @@ def main(argv=None) -> int:
         ("Wiener + TV", tv),
         ("Wiener + MF", mf),
         ("Tikhonov", tikh),
-        ("Cubic (LR)", X_LOW),
+        ("Cubic (LR)", cubic),
         ("R-L", rl),
         ("Sparse", sparse),
     ]]

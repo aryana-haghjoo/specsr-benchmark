@@ -5,7 +5,7 @@ helper and its own list of ``.npy`` names.  The lists had to be kept in step by
 hand, and the error message when one drifted was ``FileNotFoundError`` naming a
 file that had simply been renamed.
 
-Arrays load lazily and are held after first access, so building all six figures
+Arrays load lazily and are held after first access, so building all the figures
 in one process reads the 267 MB cache once rather than six times.
 """
 from __future__ import annotations

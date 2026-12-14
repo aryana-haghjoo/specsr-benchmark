@@ -20,9 +20,10 @@ objects twice, which Sphinx reports as a duplicate description.
    specsrbench.figures.fig1_toy_methods
    specsrbench.figures.fig2_qualitative
    specsrbench.figures.fig3_residual_maps
-   specsrbench.figures.fig4_mae_summary
-   specsrbench.figures.fig5_per_line_snr
-   specsrbench.figures.fig6_redshift_mae
+   specsrbench.figures.fig4_method_changes
+   specsrbench.figures.fig5_mae_summary
+   specsrbench.figures.fig6_per_line_snr
+   specsrbench.figures.fig7_redshift_mae
    specsrbench.build
    specsrbench.build.predictions
    specsrbench.build.sets

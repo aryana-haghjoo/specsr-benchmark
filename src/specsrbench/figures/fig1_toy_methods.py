@@ -8,7 +8,7 @@ The toy exists because on real spectra there is no ground truth: the grating
 reference is itself noisy and band-limited, so "recovered the line" and
 "invented a line that happens to sit there" are hard to separate.  Here they
 are not.  The three numbers under each panel -- peak amplitude, the dip between
-the blended pair, and fitted FWHM -- are the same quantities Figure 5 measures
+the blended pair, and fitted FWHM -- are the same quantities Figure 6 measures
 on real data, against a truth that is known rather than estimated.
 
 The parameter values in the panel titles are the classical literature defaults
@@ -41,9 +41,13 @@ __all__ = ["build", "make_toy", "METHOD_COLORS"]
 
 N = 512
 #: ``(centre, sigma, amplitude)`` of the three true lines.  The first two are
-#: 50 px apart against a 8 px LSF -- blended in the observation, separable in
-#: principle.
-TRUE_PARAMS = ((180, 4.0, 1.0), (230, 4.0, 0.7), (360, 6.0, 0.4))
+#: 20 px (2.5 sigma_LSF) apart: five of their own widths, so two clear peaks in
+#: the truth, but the blurred pair has a single maximum.  They were 50 px apart
+#: until 2026-11-30, which left two obvious peaks in the noisy observation --
+#: a "blended" pair any method could separate.
+#: 20 px is the widest separation at which the noise-free blurred pair shows
+#: no dip (22 px already shows one).
+TRUE_PARAMS = ((180, 4.0, 1.0), (200, 4.0, 0.7), (360, 6.0, 0.4))
 SIGMA_LSF = 8.0
 NOISE_SIGMA = 0.05
 OBS_SEED = 42
@@ -273,7 +277,7 @@ def fwhm_of_peak(y, near_idx, halfwin=30):
     return float(above[-1] - above[0]) if len(above) >= 2 else np.nan
 
 
-def pair_dip(y, idx_a=180, idx_b=230):
+def pair_dip(y, idx_a=TRUE_PARAMS[0][0], idx_b=TRUE_PARAMS[1][0]):
     """Depth of the valley between the blended pair, 0 = merged, 1 = resolved."""
     pk_a = float(y[max(0, idx_a - 5):idx_a + 6].max())
     pk_b = float(y[max(0, idx_b - 5):idx_b + 6].max())

@@ -1,10 +1,10 @@
 # Building the figures
 
-The six paper figures are Python modules, one per figure, under
+The seven paper figures are Python modules, one per figure, under
 `specsrbench.figures`. There are no notebooks.
 
 ```bash
-specsrbench figures all              # all six
+specsrbench figures all              # all seven
 specsrbench figures 4                # by paper figure number
 specsrbench figures mae              # or by name
 specsrbench figures all --outdir /tmp/check    # somewhere other than figures/
@@ -20,9 +20,10 @@ overrides it for one command.
 | 1 | `toy` | every method on a 1D toy where the truth is known | `fig_toy_1d.pdf` |
 | 2 | `qualitative` | one held-out galaxy, all methods, [O III] inset | `fig_jades_qualitative.pdf` |
 | 3 | `residuals` | residual maps over all 572 spectra against redshift | `fig_residual_maps.pdf` |
-| 4 | `mae` | global fidelity: MAE, uncertainty-normalised, RMSE | `fig_mae_summary.pdf` |
-| 5 | `per-line-snr` | per-line S/N, detection, false detection, width bias | `fig_jades_per_line_snr.pdf` |
-| 6 | `redshift` | error against redshift, in equal-count bins | `fig_redshift_mae.pdf` |
+| 4 | `changes` | what each method changes in its input (method - cubic) | `fig_method_changes.pdf` |
+| 5 | `mae` | global fidelity: MAE, uncertainty-normalised, RMSE | `fig_mae_summary.pdf` |
+| 6 | `per-line-snr` | per-line S/N, detection, false detection, width bias | `fig_jades_per_line_snr.pdf` |
+| 7 | `redshift` | error against redshift, in equal-count bins | `fig_redshift_mae.pdf` |
 
 Each prints the numbers the paper quotes from it, so a figure that is wrong is
 usually visible in its own output before anyone looks at the PDF.
@@ -44,7 +45,7 @@ the tests check:
 
 ```python
 from specsrbench.data import load_cache
-from specsrbench.figures.fig5_per_line_snr import compute
+from specsrbench.figures.fig6_per_line_snr import compute
 
 rows = compute(load_cache())
 rows["fdr"]["SR2"]        # false-detection rate per line
@@ -64,8 +65,7 @@ If you have no cache, {doc}`rebuilding` explains how to make one.
 
 ## Reproducibility
 
-Five of the six figures are deterministic and were verified to render
-**pixel-identical** to the published PDFs.
+Every figure except figure 1 is deterministic.
 
 Figure 1 is the exception and always was. It trains a small 1D CNN inline to
 make its learned panel, and cuDNN reduces convolutions in a non-deterministic

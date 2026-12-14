@@ -13,7 +13,7 @@ import re
 import numpy as np
 import pytest
 
-from conftest import CACHE, REPO, mae_scalefree, std_ratio
+from conftest import CACHE, REPO, mae, mae_scalefree
 
 PAPER = REPO / "paper" / "paper.tex"
 
@@ -22,7 +22,8 @@ PAPER = REPO / "paper" / "paper.tex"
 def tex():
     if not PAPER.exists():
         pytest.skip("paper.tex not present")
-    return PAPER.read_text(encoding="utf-8")
+    from conftest import strip_rev
+    return strip_rev(PAPER.read_text(encoding="utf-8"))
 
 
 @pytest.fixture(scope="module")
@@ -33,8 +34,8 @@ def summary():
     return {r["Method"]: r for r in csv.DictReader(path.open())}
 
 
-# figure 4 label -> summary_final.csv label
-FIG4_ROWS = {
+# figure 5 label -> summary_final.csv label
+FIG5_ROWS = {
     "Cubic (LR)": "Cubic (LR)",
     "Wiener": "Wiener",
     "Tikhonov": "Tikhonov",
@@ -47,7 +48,7 @@ FIG4_ROWS = {
 
 
 def test_figure4_panels_match_the_cache(tex, summary, cache):
-    """Every bar of figure 4's MAE, amplitude and scale-free panels.
+    """Every bar of figure 5's MAE, amplitude and scale-free panels.
 
     These three panels replaced the manuscript's global-fidelity table on
     2026-10-02, and this test replaced the one that parsed that table.  The
@@ -55,28 +56,75 @@ def test_figure4_panels_match_the_cache(tex, summary, cache):
     computes, so they are checked against the build's own summary instead.
     """
     from specsrbench.data import load_cache
-    from specsrbench.figures.fig4_mae_summary import compute
+    from specsrbench.figures.fig5_mae_summary import compute
 
     assert "deluxetable" not in tex, "a table is back in paper.tex; guard its rows"
     rows = {r["Method"]: r for r in compute(load_cache(cache))[0]}
-    for shown, key in FIG4_ROWS.items():
+    for shown, key in FIG5_ROWS.items():
         got, want = rows[shown], summary[key]
         assert got["MAE"] == pytest.approx(float(want["MAE"]), abs=0.002), \
-            f"{shown}: figure 4 plots MAE {got['MAE']:.4f}, cache says {want['MAE']}"
+            f"{shown}: figure 5 plots MAE {got['MAE']:.4f}, cache says {want['MAE']}"
         assert got["AmpRatio"] == pytest.approx(float(want["std_ratio"]), abs=0.002), \
-            f"{shown}: figure 4 plots amplitude {got['AmpRatio']:.4f}, " \
+            f"{shown}: figure 5 plots amplitude {got['AmpRatio']:.4f}, " \
             f"cache says {want['std_ratio']}"
         assert got["MAE_scalefree"] == pytest.approx(float(want["MAE_scalefree"]), abs=0.0005), \
-            f"{shown}: figure 4 plots scale-free {got['MAE_scalefree']:.4f}, " \
+            f"{shown}: figure 5 plots scale-free {got['MAE_scalefree']:.4f}, " \
             f"cache says {want['MAE_scalefree']}"
 
-    # The caption's reading of the panels.
-    sf = {k: rows[k]["MAE_scalefree"] for k in FIG4_ROWS}
-    order = sorted(sf, key=sf.get)
-    assert order[0] == "Cubic (LR)", "cubic interpolation no longer leads scale-free"
-    assert order.index("ML (SR2)") > order.index("Cubic (LR)")
-    assert 0.45 <= rows["ML (SR2)"]["AmpRatio"] <= 0.55, \
-        "caption says SR2 is at about half the reference's amplitude"
+    # The caption's and the text's reading of the panels.
+    sf = {k: rows[k]["MAE_scalefree"] for k in FIG5_ROWS}
+    assert min(sf, key=sf.get) == "ML (SR2)", "SR2 no longer leads scale-free"
+    flux = {k: rows[k]["FluxRatio"] for k in FIG5_ROWS}
+    for k in ("ML (SR2)", "Wiener + MF"):
+        assert 0.75 <= flux[k] <= 0.85, f"{k} line flux {flux[k]:.2f} is not about 80%"
+    deconv = [flux[k] for k in
+              ("Cubic (LR)", "Wiener", "Tikhonov", "Wiener + TV", "R-L", "Sparse")]
+    span = f"${min(deconv):.2f}$--${max(deconv):.2f}$"
+    assert _said(tex, f"preserve line flux, with ratios of {span}"), \
+        f"paper does not state the classical line-flux range {min(deconv):.2f}-{max(deconv):.2f}"
+    assert _said(tex, "sit at about $0.8$")
+
+
+def _said(tex, text):
+    """``text`` appears verbatim, except that any space may be a line break."""
+    return re.search(re.escape(text).replace(r"\ ", r"\s+"), tex) is not None
+
+
+def test_pixel_level_claims(tex, reconstructions, x_high, valid):
+    """Section 5.2 and the abstract: within 3%, SR2 1% ahead, cubic within 2%."""
+    m = {k: mae(v, x_high, valid) for k, v in reconstructions.items()}
+    spread = 100 * (max(m.values()) / min(m.values()) - 1)
+    assert round(spread) == 3, f"MAE spread is {spread:.1f}%"
+    assert _said(tex, "all eight methods lie within $3\\%$ of one another")
+    assert "the deep-learning model achieves the lowest mean absolute error, by about 1\\%" in tex
+    best_cls = min(v for k, v in m.items() if k != "ML (SR2)")
+    lead = 100 * (1 - m["ML (SR2)"] / best_cls)
+    assert round(lead) == 1, f"SR2 leads by {lead:.1f}%"
+    assert _said(tex, f"lowest \\gls{{mae}} (${m['ML (SR2)']:.3f} \\pm 0.006$), a $1\\%$ reduction")
+
+
+def test_separate_normalisation_claims(tex, reconstructions, x_high, valid, cache):
+    """Section 4.3: in the prism's units classical MAE rises ~40% and SR2 leads by 30%.
+
+    Recomputed by undoing the conversion the build applies, so the number
+    the paper uses to explain the old headline is checked like any other.
+    """
+    sc = np.load(cache / "scale.npz")
+    lo_m, lo_s, hi_m, hi_s = (sc[k].reshape(-1, 1) for k in
+                              ("lo_mean", "lo_std", "hi_mean", "hi_std"))
+    prism = {k: (v * hi_s + hi_m - lo_m) / lo_s
+             for k, v in reconstructions.items() if k != "ML (SR2)"}
+    common = {k: mae(v, x_high, valid) for k, v in reconstructions.items()}
+    rise = [100 * (mae(v, x_high, valid) / common[k] - 1) for k, v in prism.items()]
+    assert 40 <= min(rise) and max(rise) <= 55, \
+        f"classical MAE rises by {min(rise):.0f}-{max(rise):.0f}%"
+    assert _said(tex, "every classical \\gls{mae} rises by roughly half")
+    old = 100 * (1 - common["ML (SR2)"] / min(mae(v, x_high, valid) for v in prism.values()))
+    assert abs(old - 30) < 1, f"the separately-normalised lead is {old:.1f}%"
+    assert _said(tex, "appears to lead by $30\\%$ rather than $1\\%$")
+    assert _said(tex, "a $30\\%$ lead in \\gls{mae} that is $1\\%$ on a common flux scale")
+    g = np.median(lo_s / hi_s)
+    assert 0.3 <= g <= 0.37, f"grating std is {1 / g:.1f}x the prism's, paper says about three"
 
 
 def test_sample_size_is_stated_correctly(tex, x_high):
@@ -92,12 +140,15 @@ def test_grid_is_described_correctly(tex, wave):
     assert "2500-pixel" not in tex, "the superseded 2,500-pixel grid is still described"
 
 
-def test_ml_amplitude_ratio_is_stated(tex, reconstructions, x_high, valid):
-    """The amplitude ratio underpins the paper's central methodological argument."""
-    r = std_ratio(reconstructions["ML (SR2)"], x_high, valid)
-    assert f"\\gls{{sr2}} sits at ${r:.2f}$" in tex, \
-        f"paper does not state the ML amplitude ratio {r:.2f}"
-    assert 0.45 <= r <= 0.55, f"abstract says about half the reference's amplitude; it is {r:.2f}"
+def test_abstract_line_flux_and_snr(tex, cache):
+    """Abstract: S/N up to three times the reference's, at about 80% of the flux."""
+    from specsrbench.data import load_cache
+    from specsrbench.methods import line_keys
+    from specsrbench.metrics import line_flux_ratio
+    r = line_flux_ratio(load_cache(cache).fits, "ML (SR2)", line_keys())
+    assert 0.75 <= r <= 0.85, f"SR2 recovers {r:.2f} of the line flux"
+    assert "at about $80\\%$ of the reference's line flux" in tex
+    assert "which are mostly real" in tex
 
 
 def test_scalefree_spread_claim(tex, reconstructions, x_high, valid):
@@ -106,19 +157,19 @@ def test_scalefree_spread_claim(tex, reconstructions, x_high, valid):
     sf = {k: mae_scalefree(v, x_high, valid) for k, v in reconstructions.items()}
     vals = list(sf.values())
     spread_pct = 100 * (max(vals) - min(vals)) / min(vals)
-    words = {8: "eight", 7: "seventh"}
-    rank = sorted(sf, key=sf.get).index("ML (SR2)") + 1
-    assert f"the {words[len(sf)]} methods lie within" in tex, \
-        f"paper does not count {len(sf)} methods on the scale-free metric"
-    assert f"ranks {words[rank]}, behind cubic interpolation" in tex, \
-        f"paper misstates SR2's scale-free rank ({rank} of {len(sf)})"
+    assert len(sf) == 8
     assert not re.search(r"Stage \\gls\{sr1\} alone", tex), \
         "the paper reports an SR1 result; only the pipeline's output is reported"
-    m = re.search(r"span a total\s*\n?range of ([0-9.]+)\\%", tex) or \
-        re.search(r"within \$?([0-9.]+)\\%\$? of one another", tex)
+    m = re.search(r"On scale-free \\gls\{mae\} the eight methods lie within "
+                  r"\$?([0-9.]+)\\%\$? of one another", tex)
     assert m, "paper does not state the scale-free spread"
-    assert float(m.group(1)) == pytest.approx(spread_pct, abs=0.4), \
+    assert float(m.group(1)) == pytest.approx(spread_pct, abs=0.1), \
         f"paper says {m.group(1)}%, computed {spread_pct:.2f}%"
+    cls = min(v for k, v in sf.items() if k != "ML (SR2)")
+    lead = 100 * (1 - sf["ML (SR2)"] / cls)
+    assert min(sf, key=sf.get) == "ML (SR2)" and round(lead) == 1, \
+        f"SR2 scale-free lead is {lead:.2f}%"
+    assert "\\gls{sr2} again leads by $1\\%$" in tex
 
 
 def test_no_superseded_headline_numbers(tex):
@@ -129,6 +180,9 @@ def test_no_superseded_headline_numbers(tex):
         (r"\$0\.533", "the shrunk Wiener MAE"),
         (r"2\.49\\times", "the pre-rebuild Halpha S/N ratio"),
         (r"25\.8\\%", "the pre-rebuild amplitude recovery"),
+        (r"ranks seventh", "SR2's scale-free rank in prism units"),
+        (r"sits at \$0\.54\$", "the amplitude ratio forced by separate normalisation"),
+        (r"30\\% reduction in mean absolute error", "the separately-normalised MAE lead"),
     ]:
         assert not re.search(bad, tex), f"paper still contains {why}"
 
@@ -174,116 +228,86 @@ def _doublet_prominence(flux, wave, z):
     return float(max(near) / f.max()) if near else 0.0
 
 
+FIG2_LINES = {"Halpha": 0.6563, "OIII5007": 0.5007, "Hbeta": 0.4861, "OII3727": 0.3727}
+
+
 @pytest.fixture(scope="module")
-def fig2(cache, x_high, reconstructions, wave):
-    """Recompute figure 2's numbers for whichever spectrum the figure plots.
+def fig2(cache, x_high, reconstructions, wave, valid):
+    """Recompute figure 2's selection and numbers for the spectrum it plots.
 
-    The index is imported from the figure module rather than scraped out of a
-    notebook: it is a named constant now, so the paper's caption and the figure
-    cannot describe different galaxies.
+    The rule since 2026-11-30 (the z = 6.55 example before it
+    was hard to read): among galaxies whose four diagnostic lines all
+    lie on valid grating pixels and are detected there at S/N > 10, one where
+    SR2 draws H-beta and both [O III] lines as single peaks in the right place
+    and adds no other line.  That favours SR2, so the text must also give the
+    typical gain over the whole subset.
     """
-    from specsrbench.figures.fig2_qualitative import I_SHOW
+    from specsrbench.figures.fig2_qualitative import (
+        I_SHOW,
+        INSET_LINES,
+        clean_triplet,
+        spurious_peaks,
+    )
 
-    i = int(I_SHOW)
-
-    snr = np.load(cache / "snr.npz", allow_pickle=True)
+    fits = np.load(cache / "fit_params_cache.npz")
     z = np.load(cache / "z_test.npy")
-    lam5007 = OIII_5007 * (1.0 + z)
-    in_grid = (lam5007 > wave.min() + 0.05) & (lam5007 < wave.max() - 0.05)
-    subset = (snr["HR_OIII5007"] > 20) & in_grid
+    ok = np.ones(len(z), dtype=bool)
+    for line, rest in FIG2_LINES.items():
+        ok &= fits[f"HR target_{line}_sn"] > 10
+        lam = rest * (1.0 + z)
+        j = np.searchsorted(wave, lam)
+        ok &= np.array([1.02 < lam[i] < 5.28 and valid[i, max(j[i] - 20, 0):j[i] + 21].all()
+                        for i in range(len(z))])
+    subset = np.where(ok)[0]
+    sr2 = reconstructions["ML (SR2)"]
+    idxs = np.array([i for i in subset
+                     if not spurious_peaks(sr2[i], x_high[i], valid[i], wave)
+                     and clean_triplet(sr2[i], x_high[i], wave, z[i])])
 
-    classical_names = [k for k in reconstructions if not k.startswith("ML (")]
-    rmse_all = {k: np.sqrt(np.nanmean((v - x_high) ** 2, axis=1))
-                for k, v in reconstructions.items()}
-    best_classical = np.min([rmse_all[k] for k in classical_names], axis=0)
-    gain = 1.0 - rmse_all["ML (SR2)"] / best_classical
+    def rmse(a):
+        return np.sqrt(np.nanmean(np.where(valid, (a - x_high) ** 2, np.nan), axis=1))
 
-    idxs = np.where(subset)[0]
-    assert i in idxs, (
-        f"figure 2 plots index {i}, which is not in the {len(idxs)}-spectrum "
-        "well-detected subset the paper describes it against")
-
-    finite = np.isfinite(x_high[i])
-    amp = {k: float(np.nanstd(v[i][finite]) / np.nanstd(x_high[i][finite]))
-           for k, v in reconstructions.items()}
-    return {
-        "n_subset": int(subset.sum()),
-        "index": i,
-        "z": float(z[i]),
-        "lam4959": float(OIII_4959 * (1.0 + z[i])),
-        "lam5007": float(lam5007[i]),
-        "sep_nm": float((OIII_5007 - OIII_4959) * (1.0 + z[i]) * 1000.0),
-        "gain_pct": 100.0 * float(gain[i]),
-        "median_gain_pct": 100.0 * float(np.median(gain[idxs])),
-        "rank": int((gain[idxs] > gain[i]).sum()) + 1,
-        "percentile": 100.0 * float((gain[idxs] < gain[i]).mean()),
-        "rmse_sr2": float(rmse_all["ML (SR2)"][i]),
-        "rmse_best_classical": float(best_classical[i]),
-        "amp_sr2": amp["ML (SR2)"],
-        "amp_classical": [amp[k] for k in classical_names],
-        "prom_lr": _doublet_prominence(reconstructions["Cubic (LR)"][i], wave, z[i]),
-        "prom_hr": _doublet_prominence(x_high[i], wave, z[i]),
-        "snr_ha_sr2": float(snr["SR2_Halpha"][i]),
-        "snr_ha_hr": float(snr["HR_Halpha"][i]),
-        "snr_oiii_sr2": float(snr["SR2_OIII5007"][i]),
-        "snr_oiii_hr": float(snr["HR_OIII5007"][i]),
-    }
+    classical = [k for k in reconstructions if not k.startswith("ML (")]
+    best = np.min([rmse(reconstructions[k]) for k in classical], axis=0)
+    gain = 1.0 - rmse(reconstructions["ML (SR2)"]) / best
+    i = int(I_SHOW)
+    heights = []
+    for lam in np.array(INSET_LINES) * (1.0 + z[i]):
+        m = np.abs(wave / lam - 1.0) * 299792.458 < 700
+        heights.append(float(sr2[i][m].max() / x_high[i][m].max()))
+    return {"index": i, "clean": [int(j) for j in idxs], "n_subset": len(subset),
+            "n_clean": len(idxs), "z": float(z[i]),
+            "spurious": spurious_peaks(sr2[i], x_high[i], valid[i], wave),
+            "gain_pct": 100.0 * float(gain[i]),
+            "typical_gain_pct": 100.0 * float(np.median(gain[subset])),
+            "heights": heights}
 
 
-def test_fig2_doublet_is_actually_resolvable(fig2):
-    """The whole point of the new selection rule.
-
-    If the doublet is not separated in the low-resolution input, the figure is
-    comparing methods on structure none of them can legitimately recover, and
-    any method that "resolves" it is hallucinating.
-    """
-    assert fig2["prom_hr"] > 0.08, (
-        f"the HR reference does not resolve the doublet at z={fig2['z']:.2f} "
-        f"(4959 prominence {fig2['prom_hr']:.3f})")
-    assert fig2["prom_lr"] > 0.08, (
-        f"index {fig2['index']} (z={fig2['z']:.2f}, separation "
-        f"{fig2['sep_nm']:.1f} nm) has an unresolvable doublet in the LR input "
-        f"(4959 prominence {fig2['prom_lr']:.3f}); pick a higher-redshift "
-        "spectrum or the figure credits SR2 for inventing the split")
-
-
-def test_fig2_is_not_described_as_a_best_case(tex, fig2):
-    """It is no longer the argmax, so it must not be called one."""
-    assert not re.search(r"median-\\gls\{mae\} case", tex), \
-        "paper still describes figure 2 as the median case"
-    if fig2["rank"] > 1:
-        assert "best case" not in tex, (
-            f"paper calls figure 2 a best case, but its gain ranks "
-            f"{fig2['rank']} of {fig2['n_subset']}")
-
-
-def _ordinal(n):
-    """English ordinal suffix, so the test does not force "33th" into the prose."""
-    if 11 <= n % 100 <= 13:
-        return "th"
-    return {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+def test_fig2_follows_its_selection_rule(tex, fig2):
+    assert not fig2["spurious"], f"SR2 adds lines the grating lacks at {fig2['spurious']}"
+    assert fig2["index"] in fig2["clean"], (
+        f"figure 2 plots index {fig2['index']}; candidates are {fig2['clean']}")
+    assert f"Of the ${fig2['n_subset']}$ galaxies" in tex
+    assert f"we choose from the ${fig2['n_clean']}$ in which" in tex, \
+        f"paper does not state the {fig2['n_clean']} galaxies with three clean lines"
+    typical = fig2["typical_gain_pct"]
+    assert typical < 0, "SR2's RMSE is no longer typically above the best classical"
+    assert f"it is typically ${-typical:.0f}\\%$ above" in tex, f"typical gain is {typical:.1f}%"
 
 
 def test_fig2_redshift(tex, fig2):
-    # The "89th percentile of the 296" sentence left the prose on 2026-10-07;
-    # test_fig2_gain_matches still checks the example is favorable, not typical.
     assert f"$z = {fig2['z']:.2f}$" in tex, \
         f"paper does not state the figure 2 redshift z = {fig2['z']:.2f}"
 
 
-def test_fig2_gain_matches(tex, fig2):
-    assert f"${fig2['gain_pct']:.0f}\\%$" in tex, \
-        f"paper does not state figure 2's {fig2['gain_pct']:.0f}% RMSE gain"
-    assert fig2["gain_pct"] > fig2["median_gain_pct"], \
-        "figure 2 is no longer favorable to SR2, which the paper says it is"
-
-
-def test_fig2_caption_amplitude_matches_the_cache(tex, fig2):
-    assert f"${fig2['amp_sr2']:.2f}$" in tex, \
-        f"paper does not state figure 2's SR2 amplitude ratio {fig2['amp_sr2']:.2f}"
-    lo, hi = min(fig2["amp_classical"]), max(fig2["amp_classical"])
-    assert f"${lo:.2f}$--${hi:.2f}$" in tex, \
-        f"paper does not state figure 2's classical amplitude range {lo:.2f}-{hi:.2f}"
+def test_fig2_caption_numbers(tex, fig2):
+    better = fig2["gain_pct"]
+    assert better > 0, "SR2's RMSE is no longer below the best classical method's here"
+    said = f"\\acrshort{{sr2}} \\acrshort{{rmse}} is ${better:.0f}\\%$ below the best classical"
+    assert said in tex, \
+        f"caption does not state SR2's RMSE {better:.0f}% below the best classical"
+    assert 0.75 <= min(fig2["heights"]) and max(fig2["heights"]) <= 1.05, fig2["heights"]
+    assert r"at about $80$--$100\%$ of the reference's height" in tex
 
 
 def test_fig2_superseded_numbers_are_gone(tex):
@@ -297,6 +321,9 @@ def test_fig2_superseded_numbers_are_gone(tex):
         (r"\$285\$", "the pre-rebuild well-detected subset size"),
         (r"\$1\.148\$", "the index-99 SR2 RMSE"),
         (r"\$1\.131\$", "the index-99 best-classical RMSE"),
+        (r"\$z = 6\.55\$", "the z=6.55 example's redshift"),
+        (r"\$z = 2\.33\$", "the z=2.33 example, where SR2 adds a line"),
+        (r"\$z = 2\.34\$", "the z=2.34 example, where SR2 splits 5007"),
     ]:
         assert not re.search(bad, tex), f"paper still quotes {why}"
 
@@ -356,3 +383,10 @@ def test_paper_states_the_tuned_parameters(tex, tuned):
         "Richardson-Lucy or FISTA is no longer tuned to a single iteration"
     assert flat.count("a single iteration") >= 2, \
         "paper no longer says both iterative methods run for a single iteration"
+
+
+def test_abstract_is_under_250_words(tex):
+    """ApJ's limit; the abstract grew past it once (264 words, 2026-12-01)."""
+    body = tex[tex.index("\\begin{abstract}") + 16:tex.index("\\end{abstract}")]
+    n = len(body.split())
+    assert n < 250, f"the abstract is {n} words"

@@ -46,7 +46,7 @@ class Method:
 #: baseline -> linear -> non-linear/regularised -> line-list-aware -> learned,
 #: with the reference last.
 METHODS: tuple[Method, ...] = (
-    Method("LR",       "Cubic (LR)",  "x_low.npy",         "deeppink"),
+    Method("LR",       "Cubic (LR)",  "cubic_cache.npy",   "deeppink"),
     Method("Wiener",   "Wiener",      "wiener_cache.npy",  "tomato"),
     Method("Tikhonov", "Tikhonov",    "tikhonov_cache.npy", "forestgreen"),
     Method("TV",       "TV",          "tv_cache.npy",      "teal"),

@@ -26,7 +26,8 @@ import numpy as np
 
 __all__ = ["zscore", "mae", "mae_by_spectrum", "mae_scalefree",
            "mae_scalefree_by_spectrum", "std_ratio", "rmse", "bias",
-           "bootstrap_std", "fwhm_from_sigma", "global_stats"]
+           "bootstrap_std", "fwhm_from_sigma", "global_stats",
+           "line_flux_ratio"]
 
 #: Amplitude guard band.  Outside it a reconstruction is shrinking toward zero
 #: or inflating, and MAE cannot tell you which.
@@ -74,8 +75,8 @@ def mae_scalefree(pred, truth, mask) -> float:
     """MAE after rescaling each spectrum by its own least-squares optimal gain.
 
     Invariant under any global rescale of ``pred`` by construction, which is
-    the entire point: shrinkage cannot improve it.  This is the metric on which
-    SR2 ranks seventh of eight while leading on raw MAE by 30%.
+    the entire point: shrinkage cannot improve it.  On it, with every method on
+    the grating's flux scale, the eight methods lie within 1.6% of one another.
     """
     return float(np.nanmean(mae_scalefree_by_spectrum(pred, truth, mask)))
 
@@ -105,6 +106,41 @@ def bootstrap_std(per_spectrum, n_boot: int = 1000, seed: int = 42) -> float:
 def fwhm_from_sigma(sigma_um) -> np.ndarray:
     """Gaussian FWHM in nanometres from a fitted sigma in microns."""
     return 2.355 * np.asarray(sigma_um, dtype=np.float64) * 1e3
+
+
+#: Reference S/N above which a line's flux is compared.  The same cut the
+#: per-line panels of figure 6 use.
+FLUX_RATIO_MIN_SNR = 5.0
+
+
+def line_flux_ratio(fits: dict, label: str, lines, rows=None,
+                    hr_label: str = "HR target",
+                    min_snr: float = FLUX_RATIO_MIN_SNR) -> float:
+    """Median integrated line flux of ``label`` over the reference's.
+
+    The amplitude diagnostic once both are on one flux scale.  An output std
+    over the reference's is not one: a correctly scaled but *blurred* spectrum
+    carries about a third of the grating's variance because its lines are
+    broad, so that ratio reads ~0.34 for every classical method without saying
+    anything about lost flux.  Integrated flux is what a deconvolution should
+    conserve and what shrinkage removes.
+
+    Pooled over every (spectrum, line) where the reference line has
+    S/N > ``min_snr`` and both fluxes are finite and the reference's positive.
+    ``rows`` restricts to a subset of spectra (a boolean mask), e.g. a
+    redshift bin.  H-beta and [O III] fluxes come from the joint fit.
+    """
+    ratios = []
+    for ln in lines:
+        hr = np.asarray(fits[f"{hr_label}_{ln}_flux"], dtype=np.float64)
+        sn = np.asarray(fits[f"{hr_label}_{ln}_sn"], dtype=np.float64)
+        m = np.asarray(fits[f"{label}_{ln}_flux"], dtype=np.float64)
+        ok = (sn > min_snr) & np.isfinite(m) & np.isfinite(hr) & (hr > 0)
+        if rows is not None:
+            ok &= np.asarray(rows, dtype=bool)
+        ratios.append(m[ok] / hr[ok])
+    r = np.concatenate(ratios) if ratios else np.array([])
+    return float(np.median(r)) if r.size else float("nan")
 
 
 def global_stats(name: str, pred, truth, mask, *, n_boot: int = 1000,

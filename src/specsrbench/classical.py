@@ -28,6 +28,31 @@ from scipy.signal import fftconvolve
 
 
 # ── shared ────────────────────────────────────────────────────────────────────
+def to_reference_scale(a, lo_mean, lo_std, hi_mean, hi_std):
+    """Put an output in prism z-score units onto the grating's z-score scale.
+
+    The prism input and the grating reference are each z-scored over their own
+    pixels.  Their raw fluxes agree to 5-9%, but the grating's per-spectrum
+    standard deviation is ~3x the prism's (median ``lo_std / hi_std`` = 0.34):
+    its lines are narrow and its pixels noisier.  So a classical output left in
+    prism units carries the prism's continuum and line wings at ~3x their size
+    in the reference's units, and scores an MAE ~40% worse for a reason that
+    has nothing to do with deconvolution -- while SR2, trained on the pairs,
+    learned the conversion.  That mismatch was the residual maps' blue
+    background and most of SR2's "30%" MAE lead (found 2026-11-30).
+
+    The mapping goes through physical flux, ``a * lo_std + lo_mean``, and
+    expresses it in the grating's units: the same unit the reference and SR2
+    are in.  It uses only normalisation constants, never the reference pixels.
+    Moments broadcast per spectrum, shape ``(n, 1)`` or ``(n,)``.
+    """
+    a = np.asarray(a, dtype=np.float64)
+    shape = (-1,) + (1,) * (a.ndim - 1)
+    lo_mean, lo_std, hi_mean, hi_std = (np.asarray(v, dtype=np.float64).reshape(shape)
+                                        for v in (lo_mean, lo_std, hi_mean, hi_std))
+    return (a * lo_std + lo_mean - hi_mean) / np.where(hi_std < 1e-25, 1e-25, hi_std)
+
+
 def load_sigma_pix(out_dir=None, eval_npz=None):
     """The LSF every classical method deconvolves with, and where it came from.
 

@@ -53,17 +53,23 @@ instrument LSF). Neither is required to draw the other five figures.
 ## What it is for
 
 The short version of the result: **on this data, at the pixel level, no method
-beats cubic interpolation.**
+meaningfully beats cubic interpolation.**
 
-SR2 leads the raw mean-absolute-error table by 30%, and does it by producing a
-spectrum at 0.54 of the reference's amplitude — absolute error against a noisy
-reference falls when you shrink toward zero, whatever the reconstruction
-quality. On a scale-free metric all eight methods land within 1.2% of each
-other and SR2 ranks seventh of eight. What does survive is sharper and more
-interesting than a leaderboard: SR2 exceeds the *reference's own* line signal
-to noise on all four diagnostic lines while recovering only 36–53% of true line
-amplitudes, at false-detection rates of 0.30 (Hβ) and 0.44 ([O II]) against
-≤ 0.09 for any classical method.
+Scored on one flux scale, all eight methods land within 3% of one another in
+mean absolute error, SR2 marginally first. What survives is at the line level,
+and it is more interesting than a leaderboard. SR2 recovers line widths and
+centres far better than any classical method. It also reports lines at up to
+three times the *reference's own* signal to noise while carrying about 80% of
+their flux, at false-detection rates of 0.31 (Hβ) and 0.44 ([O II]) against
+≤ 0.11 for any classical method.
+
+One trap shaped the result more than any other. The prism input and the grating
+reference are each z-scored, separately, and the grating's standard deviation is
+about three times the prism's. Scored in the prism's own units, every classical
+reconstruction is about three times too large against the reference, and SR2,
+which was trained in the grating's units, appears to lead by 30%. `specsrbench`
+puts every method on the grating's flux scale before scoring it
+(`classical.to_reference_scale`).
 
 Line flux ratios fare no better. Measured from integrated Gaussian fluxes, with Hβ and [O III] fitted jointly, no method improves on the interpolated prism spectrum; SR2's ratios are unbiased in the median but scatter about twice as widely as the reference's.
 
@@ -100,7 +106,7 @@ recon = s.reconstruct()    # all six classical methods, a few seconds
 
 ```bash
 specsrbench paths           # where it will look for inputs
-specsrbench figures all     # rebuild all six paper figures
+specsrbench figures all     # rebuild all seven paper figures
 specsrbench figures 4       # or just one
 ```
 
@@ -190,7 +196,7 @@ the others do:
 | trap | what it rewards | guard |
 |---|---|---|
 | smoothing | erasing every line incurs no line-shaped residual | median line S/N ≥ 0.9 × no-deconvolution baseline |
-| shrinkage | scaling toward zero lowers error against a noisy reference | output std within [0.90, 1.15] of the target's |
+| shrinkage | scaling toward zero lowers error against a noisy reference | output std within [0.90, 1.15] of the method's own input |
 | blurring | a unit-gain Wiener filter with snr ≤ 1 can only broaden | median FWHM bias ≤ the baseline's |
 | merging | two close lines smeared into one peak look like one good line | resolvable [O III] pairs kept resolved ≥ baseline |
 
@@ -223,7 +229,7 @@ confirm it reproduces.
 src/specsrbench/
   paths.py      where inputs and outputs are found
   methods.py    the eight methods and the reference, their names and cache keys
-  metrics.py    MAE, scale-free MAE, amplitude ratio, the guards
+  metrics.py    MAE, scale-free MAE, line-flux ratio, the guards
   classical.py  the seven classical deconvolvers, on the log R=4000 grid
   data.py       the cache loader every figure shares
   figures/      one module per paper figure

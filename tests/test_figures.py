@@ -6,7 +6,7 @@ cache, because a figure can be drawn cleanly and be wrong.
 
 This replaced ``test_notebooks.py`` when the six figure notebooks became
 modules.  The checks it carried over are the ones that had caught real bugs:
-figure 4's independently recomputed MAE table, and the flux-uncertainty
+figure 5's independently recomputed MAE table, and the flux-uncertainty
 sanity bound that catches an unmasked sentinel.
 """
 from __future__ import annotations
@@ -21,13 +21,14 @@ from conftest import CACHE, mae
 
 pytest.importorskip("matplotlib")
 
-FIGURES = ["toy", "qualitative", "residuals", "mae", "per-line-snr", "redshift"]
+FIGURES = ["toy", "qualitative", "residuals", "changes", "mae", "per-line-snr", "redshift"]
 
 #: figure name -> the file it must write.
 OUTPUTS = {
     "toy": "fig_toy_1d.pdf",
     "qualitative": "fig_jades_qualitative.pdf",
     "residuals": "fig_residual_maps.pdf",
+    "changes": "fig_method_changes.pdf",
     "mae": "fig_mae_summary.pdf",
     "per-line-snr": "fig_jades_per_line_snr.pdf",
     "redshift": "fig_redshift_mae.pdf",
@@ -49,7 +50,7 @@ def test_every_paper_figure_has_a_module():
     from specsrbench import figures
 
     assert set(figures.REGISTRY) == set(FIGURES)
-    assert len(figures.BY_NUMBER) == 6, "the paper has six figures"
+    assert len(figures.BY_NUMBER) == 7, "the paper has seven figures"
     for number, key in figures.BY_NUMBER.items():
         assert key in figures.REGISTRY, f"figure {number} maps to unknown {key!r}"
 
@@ -57,9 +58,9 @@ def test_every_paper_figure_has_a_module():
 def test_figures_resolve_by_number_and_name():
     from specsrbench.figures import resolve
 
-    assert resolve("4") == resolve("fig4") == resolve("mae") == "mae"
+    assert resolve("5") == resolve("fig5") == resolve("mae") == "mae"
     with pytest.raises(KeyError):
-        resolve("7")
+        resolve("8")
 
 
 def test_no_figure_notebooks_remain():
@@ -178,8 +179,8 @@ def test_toy_figure_builds(tmp_path):
 
 
 @pytest.mark.slow
-def test_figure4_table_matches_the_cache(tmp_path, reconstructions, x_high, valid):
-    """Figure 4 recomputes MAE independently; it must agree with the cache.
+def test_figure5_table_matches_the_cache(tmp_path, reconstructions, x_high, valid):
+    """Figure 5 recomputes MAE independently; it must agree with the cache.
 
     This is the cross-check that caught the flux-error sentinel bug.
     """
@@ -198,23 +199,23 @@ def test_figure4_table_matches_the_cache(tmp_path, reconstructions, x_high, vali
                     continue
                 assert float(nums[0]) == pytest.approx(
                     mae(reconstructions[key], x_high, valid), abs=2e-3), \
-                    f"figure 4 prints MAE {nums[0]} for {shown}, cache disagrees"
+                    f"figure 5 prints MAE {nums[0]} for {shown}, cache disagrees"
                 checked += 1
                 break
     assert checked >= 7, f"only cross-checked {checked} methods"
 
 
 @pytest.mark.slow
-def test_figure4_flux_uncertainty_is_sane(tmp_path, cache):
+def test_figure5_flux_uncertainty_is_sane(tmp_path, cache):
     """Regression: an unmasked sentinel drove this to 3.2e18 instead of ~0.5."""
     text, _ = _build("mae", tmp_path)
     m = re.search(r"Mean normalized flux uncertainty:\s*([0-9.eE+]+)", text)
-    assert m, "figure 4 no longer reports the flux uncertainty it normalises by"
+    assert m, "figure 5 no longer reports the flux uncertainty it normalises by"
     assert 0.1 < float(m.group(1)) < 5.0, \
         f"mean normalised flux uncertainty is {m.group(1)}"
 
 
-def test_figure6_bins_are_equal_count(cache):
+def test_figure7_bins_are_equal_count(cache):
     """Equal-count bins, not equal-width: the sample spans z = 0.3 to 13.9.
 
     Equal-width bins would put almost everything in the first two and leave the
@@ -227,7 +228,7 @@ def test_figure6_bins_are_equal_count(cache):
     bin (z = 5.0-13.9, three quarters of it below z = 7.1) sat at z = 9.4.
     """
     from specsrbench.data import load_cache
-    from specsrbench.figures.fig6_redshift_mae import compute
+    from specsrbench.figures.fig7_redshift_mae import compute
 
     r = compute(load_cache(CACHE))
     counts = r["counts"]

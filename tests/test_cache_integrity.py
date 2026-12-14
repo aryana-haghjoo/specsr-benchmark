@@ -94,31 +94,51 @@ def test_fit_params_covers_every_method_and_line(fits):
                 assert fits[key].shape == (N_EXPECTED,)
 
 
-def test_line_fluxes_reproduce_from_the_build(fits, reconstructions, x_high, wave, cache):
-    """The integrated fluxes are what the build's own functions return today.
+SN_MEASURED = 3.0
 
-    Halpha and [O II] are the integral of the single Gaussian already in the
-    cache; Hbeta and [O III] come from the joint fit, which is refitted here on
-    a slice.  A flux array left behind by an older fit would fail this.  The
-    tolerance is the optimiser's, not round-off: the fit converges to ~1e-6
-    and that last digit differs between SciPy versions.
+
+def test_line_fluxes_reproduce_from_the_build(fits, reconstructions, x_high, wave, cache):
+    """The line measurements are what the build's own functions return today.
+
+    Every flux is the integral of the fit that measured the line,
+    ``sqrt(2 pi) amp sigma``; H-beta and [O III] come from the joint fit, so
+    those are refitted here on a slice through ``measure_line``.  A fit array
+    left behind by an older model would fail this.  The tolerance is the
+    optimiser's, not round-off: the fit converges to ~1e-6 and that last digit
+    differs between SciPy versions.  Only lines detected at S/N >= 3 are
+    compared; the rest must stay undetected.
     """
-    from specsrbench.build.lines import JOINT_LINES, joint_fits
+    from specsrbench.build.lines import JOINT_LINES, measure_line
 
     z = np.load(cache / "z_test.npy")
-    sl = slice(0, N_EXPECTED, 12)
+    rest = dict(zip(LINES, (0.6563, 0.5007, 0.4861, 0.3727)))
+    idx = range(0, N_EXPECTED, 12)
     arrays = dict(reconstructions, **{"HR target": x_high})
     for m in ("HR target", "Cubic (LR)", "ML (SR2)"):
         for line_key in LINES:
-            assert fits[f"{m}_{line_key}_flux"].shape == (N_EXPECTED,)
-        for line_key in ("Halpha", "OII3727"):
-            want = np.sqrt(2 * np.pi) * fits[f"{m}_{line_key}_amp"] * fits[f"{m}_{line_key}_sigma"]
+            want = (np.sqrt(2 * np.pi) * fits[f"{m}_{line_key}_amp"]
+                    * fits[f"{m}_{line_key}_sigma"])
             np.testing.assert_allclose(fits[f"{m}_{line_key}_flux"], want, equal_nan=True)
-        amps, sigs = joint_fits(wave, np.asarray(arrays[m], dtype=np.float64)[sl], z[sl])
-        for line_key, col in JOINT_LINES.items():
-            np.testing.assert_allclose(fits[f"{m}_{line_key}_flux"][sl],
-                                       np.sqrt(2 * np.pi) * amps[:, col] * sigs[:, col],
-                                       rtol=1e-3, atol=1e-9, equal_nan=True)
+        arr = np.asarray(arrays[m], dtype=np.float64)
+        for line_key in JOINT_LINES:
+            got = np.array([measure_line(wave, arr[i], z[i], line_key, rest[line_key])
+                            for i in idx])
+            # Only a measured line has a well-defined fit.  Below S/N ~1 the best
+            # amplitude is a few per cent of the noise and lands somewhere
+            # different on another CPU: SR2 H-beta in galaxy 420 fits 0.087
+            # (S/N 0.4) here and 0 on the CI runner, and a fit at the zero bound
+            # leaves its width wherever the optimiser stops (HR [O III] 5007,
+            # galaxy 96: 0.110 here, 0.109 there).  Non-detections must stay
+            # non-detections; detections must reproduce.
+            sn = fits[f"{m}_{line_key}_sn"][list(idx)]
+            seen = sn >= SN_MEASURED
+            assert seen.sum() >= 10, (m, line_key, seen.sum())   # not vacuous
+            for col, q in enumerate(("amp", "sigma")):
+                np.testing.assert_allclose(fits[f"{m}_{line_key}_{q}"][list(idx)][seen],
+                                           got[seen, col], rtol=1e-3, atol=1e-9,
+                                           err_msg=f"{m} {line_key} {q}")
+            faint = ~seen & np.isfinite(sn)
+            assert np.all(got[faint, 2] < SN_MEASURED + 0.5), (m, line_key)
 
 
 def test_sr2_line_flux_matches_paper_1(fits):
@@ -129,8 +149,9 @@ def test_sr2_line_flux_matches_paper_1(fits):
     lines are also slightly too broad; a flux far from paper 1's would mean the
     two papers no longer measure a line the same way.
     """
-    for line_key, (lo, hi) in {"Halpha": (0.80, 0.92), "Hbeta": (0.80, 0.92),
-                               "OIII5007": (0.80, 0.92), "OII3727": (0.55, 0.80)}.items():
+    # Paper 1's range, 0.72-0.87, with a little room; [O II] is lower here.
+    for line_key, (lo, hi) in {"Halpha": (0.72, 0.92), "Hbeta": (0.72, 0.92),
+                               "OIII5007": (0.72, 0.92), "OII3727": (0.55, 0.80)}.items():
         h, s = fits[f"HR target_{line_key}_flux"], fits[f"ML (SR2)_{line_key}_flux"]
         v = np.isfinite(h * s) & (fits[f"HR target_{line_key}_sn"] > 5) & (h > 0)
         ratio = float(np.median(s[v] / h[v]))
@@ -222,11 +243,14 @@ def test_caches_were_built_with_the_parameters_they_record(cache, reconstruction
     tuned = params["tuned"]
     sig, _ = C.load_sigma_pix(cache, np.load(SRC / "eval_set.npz", allow_pickle=True))
     x_low = np.load(cache / "x_low.npy")[:4]
+    sc = np.load(cache / "scale.npz")
+    to_ref = lambda a: C.to_reference_scale(  # noqa: E731
+        a, *(sc[k][:4] for k in ("lo_mean", "lo_std", "hi_mean", "hi_std")))
 
     for name, fn, key in [("Wiener", C.wiener_deconv, "wiener"),
                           ("Tikhonov", C.tikhonov_deconv, "tikhonov"),
                           ("R-L", C.rl_deconv, "rl")]:
-        got = np.stack([fn(s, sig, **tuned[key]) for s in x_low])
+        got = to_ref(np.stack([fn(s, sig, **tuned[key]) for s in x_low]))
         np.testing.assert_allclose(
             got, reconstructions[name][:4], rtol=0, atol=1e-4,
             err_msg=(f"{name}_cache.npy does not reproduce from the recorded "

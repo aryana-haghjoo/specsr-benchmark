@@ -36,7 +36,8 @@ CLASSICAL = [k for k in SNR_KEY if k != "SR2"]
 def tex():
     if not PAPER.exists():
         pytest.skip("paper.tex not present")
-    return PAPER.read_text(encoding="utf-8")
+    from conftest import strip_rev
+    return strip_rev(PAPER.read_text(encoding="utf-8"))
 
 
 @pytest.fixture(scope="module")
@@ -87,7 +88,7 @@ def test_sr2_line_snr_ratios(tex, snr_ratios):
 def test_classical_line_snr_range(tex, snr_ratios):
     arr = np.array([snr_ratios[k] for k in CLASSICAL])
     assert arr.max() < 1, f"a classical method exceeds the reference ({arr.max():.2f})"
-    assert _said(tex, "Every classical method falls below the grating reference "
+    assert _said(tex, "every classical method falls below the grating reference "
                       "for every line")
 
 
@@ -104,14 +105,14 @@ def amp_recovery(fits):
     return out
 
 
-def test_amplitude_recovery_range(tex, amp_recovery):
-    lo, hi = min(amp_recovery.values()), max(amp_recovery.values())
-    assert f"{lo:.0f}--{hi:.0f}\\%" in tex, \
-        f"paper does not state the SR2 amplitude range {lo:.0f}-{hi:.0f}%"
-    ha = amp_recovery["Halpha"]
-    assert 45 <= ha <= 55, f"paper says about half for Halpha; it is {ha:.1f}%"
-    assert ha == hi, "paper says the other three lines are lower still than Halpha"
-    assert _said(tex, "about half the reference value for \\ha\\ and lower still")
+def test_peak_amplitude_is_not_quoted_as_the_deficit(tex, amp_recovery):
+    """The deficit is quoted in integrated flux, which the joint fit measures.
+
+    The peak-amplitude ratio (about half until 2026-11-30) mixes the flux
+    deficit with SR2's 20-30% excess width, and stopped being quoted.
+    """
+    assert "about half the reference value for \\ha" not in tex
+    assert max(amp_recovery.values()) < 70
 
 
 # ── detection fractions (Section 4.3) ─────────────────────────────────────────
@@ -165,15 +166,177 @@ def test_no_classical_method_exceeds_the_stated_weak_line_fdr(tex, fdr):
     stated = [float(v) for v in
               re.findall(r"No classical method exceeds \$([0-9.]+)\$", tex)]
     assert len(stated) == 1, "paper does not bound the classical weak-line FDR"
-    # The discussion no longer repeats the numbers; it says "several times".
-    assert _said(tex, "several times that of any classical method")
-    for line in ("Hbeta", "OII3727"):
-        i = LINES.index(line)
-        assert fdr["SR2"][i] > 3 * arr[:, i].max(), \
-            f"SR2's {line} FDR is not several times the worst classical method's"
     for v in stated:
         assert worst <= v < worst + 0.01, \
             f"paper bounds the classical weak-line FDR at {v}, cache says {worst:.3f}"
+
+
+# ── are SR2's weak-line "false detections" false? (Section 4.4) ───────────────
+# "Grating S/N < 3" is a limit of the reference, not proof that no line is
+# there.  Stacking the grating spectra of exactly the spectra SR2 flags shows
+# the lines are mostly real: SR2's fault is their significance.  Until
+# 2026-10-26 the paper called them hallucinations on the strength of the FDR
+# alone, and explained the strong-line FDR floor as the fit inventing lines
+# when a quarter of that floor is the grating missing the pixel.
+REST_UM = {"Halpha": 0.65628, "Hbeta": 0.48613, "OII3727": 0.3728, "OIII5007": 0.50068}
+
+
+def _stack_sigma(arr, idx, z, wl, lam0, half=3000.0, nbin=81, core=400.0,
+                 side=(1200.0, 3000.0)):
+    """Line amplitude and significance of the rest-frame mean stack of ``arr[idx]``."""
+    v = np.linspace(-half, half, nbin)
+    rows = []
+    for i in idx:
+        lo = lam0 * (1 + z[i])
+        if not wl[0] < lo < wl[-1]:
+            continue
+        vv = (wl / lo - 1) * 299792.458
+        ok = np.isfinite(arr[i]) & (np.abs(vv) < 1.5 * half)
+        if ok.sum() >= 10:
+            rows.append(np.interp(v, vv[ok], arr[i][ok], left=np.nan, right=np.nan))
+    rows = np.array(rows)
+    m = np.nanmean(rows, 0)
+    e = np.nanstd(rows, 0) / np.sqrt(np.sum(np.isfinite(rows), 0))
+    c, s = np.abs(v) < core, (np.abs(v) > side[0]) & (np.abs(v) < side[1])
+    amp = np.nanmean(m[c]) - np.nanmean(m[s])
+    err = np.sqrt(np.nanmean(e[c] ** 2) / c.sum() + np.nanmean(e[s] ** 2) / s.sum())
+    return float(amp), float(amp / err)
+
+
+def _rate(sn, sel):
+    """Fraction of ``sel`` with a finite S/N above 5."""
+    ok = sel & np.isfinite(sn)
+    return float(np.mean(sn[ok] > 5))
+
+
+@pytest.fixture(scope="module")
+def weak_audit(cache, fits):
+    from specsrbench.data import load_cache
+    c = load_cache(cache)
+    wl, z = np.asarray(c.wl_high, float), np.asarray(c.z, float)
+    valid = np.asarray(c.valid, bool)
+    hr, sr2 = np.asarray(c.x_high, float), np.asarray(c.arrays["SR2"], float)
+
+    def covered(lam0):
+        return np.array([wl[0] < lam0 * (1 + zi) < wl[-1]
+                         and valid[i][np.argmin(np.abs(wl - lam0 * (1 + zi)))]
+                         for i, zi in enumerate(z)])
+
+    out = {}
+    for line, lam0 in REST_UM.items():
+        h, ha = fits[f"HR target_{line}_sn"], fits[f"HR target_{line}_amp"]
+        s, lr = fits[f"ML (SR2)_{line}_sn"], fits[f"Cubic (LR)_{line}_sn"]
+        cov = covered(lam0)
+        den = np.isfinite(h) & (h < 3)
+        flagged = np.where(den & np.isfinite(s) & (s > 5))[0]
+        strict = den & cov & (ha <= 0)
+        out[line] = {
+            "uncovered": float(np.mean(~cov[den])),
+            "prism_det_uncovered": float(np.mean(lr[den & ~cov] > 5)),
+            "hr_stack": _stack_sigma(hr, flagged, z, wl, lam0),
+            "sr2_stack": _stack_sigma(sr2, flagged, z, wl, lam0),
+            "sr2_sn": float(np.nanmedian(s[flagged])),
+            "hr_sn": float(np.nanmedian(h[flagged])),
+            "strict": {k: _rate(fits[f"{n}_{line}_sn"], strict) for k, n in SNR_KEY.items()},
+        }
+    return out
+
+
+def test_strong_line_fdr_floor_is_partly_missing_grating(tex, weak_audit):
+    assert _said(tex, "In a fifth to a quarter of these spectra the grating has no valid pixel "
+                      "at the line, while the prism often detects it.")
+    for line in ("Halpha", "OIII5007"):
+        a = weak_audit[line]
+        assert 0.17 <= a["uncovered"] <= 0.28, \
+            f"{line}: {a['uncovered']:.2f} is not a fifth to a quarter"
+        assert a["prism_det_uncovered"] >= 0.5, f"{line}: the prism does not often detect it"
+
+
+def test_weak_line_detections_are_real_in_the_grating_stack(tex, weak_audit):
+    hb, oii = (round(weak_audit[k]["hr_stack"][1]) for k in ("Hbeta", "OII3727"))
+    assert _said(tex, f"recovers \\hb\\ and \\oii\\ at ${hb}\\sigma$ and ${oii}\\sigma$"), \
+        f"paper does not state the grating-stack significances {hb} / {oii} sigma"
+    for k in ("Hbeta", "OII3727"):
+        ratio = weak_audit[k]["hr_stack"][0] / weak_audit[k]["sr2_stack"][0]
+        assert 0.6 <= ratio <= 0.85, \
+            f"{k}: grating/SR2 stack amplitude {ratio:.2f} is not about three quarters"
+    assert _said(tex, "with about three quarters of \\gls{sr2}'s amplitude")
+
+
+def _prism_magnitude(cache):
+    """AB magnitude from the raw prism flux, mean f_nu over 3.1-4.0 um.
+
+    A stand-in for a broadband magnitude (roughly F356W) that every galaxy in
+    the sample has, measured from the input rather than from any reconstruction.
+    """
+    E = np.load(SRC / "eval_set.npz", allow_pickle=True)
+    w, fl, vl = E["wave"], E["flux_low"], E["valid_low"]
+    band = (w >= 3.1) & (w <= 4.0)
+    flam = np.nanmean(np.where(vl[:, band], fl[:, band], np.nan), axis=1)
+    fnu = flam * 3.55e4 ** 2 / 2.998e18
+    return np.where(fnu > 0, -2.5 * np.log10(np.clip(fnu, 1e-40, None)) - 48.6, np.nan)
+
+
+def test_weak_line_detections_by_brightness(tex, cache, fits):
+    """Are the extra lines real at every brightness (added 2026-11-30)?
+
+    The flagged galaxies are split at the median prism magnitude and the
+    grating spectra of each half stacked.  H-beta is real in the fainter half
+    and absent in the brighter half, where the grating could have seen it;
+    [O II] is real in both.  The extra detections also do not concentrate in
+    the faintest tertile, as they would if they only tracked grating depth.
+    """
+    from specsrbench.data import load_cache
+    c = load_cache(cache)
+    wl, z = np.asarray(c.wl_high, float), np.asarray(c.z, float)
+    hr, sr2 = np.asarray(c.x_high, float), np.asarray(c.arrays["SR2"], float)
+    mag = _prism_magnitude(cache)
+    med = np.nanmedian(mag)
+    out = {}
+    for line in ("Hbeta", "OII3727"):
+        h, s = fits[f"HR target_{line}_sn"], fits[f"ML (SR2)_{line}_sn"]
+        flagged = np.isfinite(h) & (h < 3) & np.isfinite(s) & (s > 5)
+        for half, sel in (("faint", mag >= med), ("bright", mag < med)):
+            idx = np.where(flagged & sel)[0]
+            a, sig = _stack_sigma(hr, idx, z, wl, REST_UM[line])
+            a2, _ = _stack_sigma(sr2, idx, z, wl, REST_UM[line])
+            out[line, half] = (sig, a / a2)
+        edges = np.nanpercentile(mag, [33.3, 66.7])
+        t = np.digitize(mag, edges)
+        den = np.isfinite(h) & (h < 3) & np.isfinite(s) & np.isfinite(mag)
+        rates = [np.mean(s[den & (t == k)] > 5) for k in range(3)]
+        assert rates[2] < max(rates[:2]), \
+            f"{line}: SR2's extra detections now peak in the faintest tertile {rates}"
+    sig, amp = out["Hbeta", "faint"]
+    assert round(sig) == 6 and 0.8 <= amp <= 1.2, \
+        f"faint-half Hbeta stack {sig:.1f} sigma, {amp:.2f}"
+    assert _said(tex, "the fainter half stacks to a clear \\hb\\ line ($6\\sigma$) as bright as")
+    assert out["Hbeta", "bright"][0] < 2, \
+        f"bright-half Hbeta stack is {out['Hbeta', 'bright'][0]:.1f} sigma"
+    assert _said(tex, "stacks to no line at all")
+    for half in ("faint", "bright"):
+        assert out["OII3727", half][0] > 5, f"[O II] {half} half is not recovered"
+    assert _said(tex, "\\oii\\ is recovered in both halves")
+    assert _said(tex, "not concentrated in the faintest galaxies")
+
+
+def test_weak_line_significance_is_inflated(tex, weak_audit):
+    lo, hi = sorted(round(weak_audit[k]["sr2_sn"]) for k in ("Hbeta", "OII3727"))
+    said = f"a median \\gls{{snr}} of ${lo}$--${hi}$ where the grating measures about $2$"
+    assert _said(tex, said), \
+        f"paper does not state the SR2 median S/N {lo}-{hi} of the flagged lines"
+    for k in ("Hbeta", "OII3727"):
+        assert round(weak_audit[k]["hr_sn"]) == 2, f"{k}: grating S/N is not about 2"
+
+
+def test_oii_still_added_where_grating_is_empty(tex, weak_audit):
+    assert _said(tex, "still adds an \\oii\\ line in about a third of spectra, "
+                      "several times the classical rate")
+    st = weak_audit["OII3727"]["strict"]
+    assert 0.25 <= st["SR2"] <= 0.40, f"SR2 strict [O II] rate {st['SR2']:.2f} is not about a third"
+    worst = max(v for k, v in st.items() if k != "SR2")
+    assert st["SR2"] >= 3 * worst, \
+        f"SR2 {st['SR2']:.2f} is not several times the classical {worst:.2f}"
 
 
 # ── FWHM bias (Section 4.6) ───────────────────────────────────────────────────
@@ -251,10 +414,13 @@ def test_flux_ratio_ranking(tex, flux_ratio_logmae):
     for key, d in flux_ratio_logmae.items():
         assert min(d, key=d.get) == "Cubic (LR)", \
             f"interpolation no longer has the smallest {key} error"
-        assert _two_worst(d) == {"ML (SR2)", "Wiener + MF"}, \
-            f"SR2 and the matched filter are no longer the two worst on {key}"
+    o, b = flux_ratio_logmae["o3hb"], flux_ratio_logmae["balmer"]
+    assert max(o, key=o.get) == "ML (SR2)", "SR2 no longer has the largest [O III]/Hbeta error"
+    assert sorted(b, key=b.get)[-2:] == ["ML (SR2)", "Wiener + MF"], \
+        "SR2 is no longer second worst, after the matched filter, on the Balmer decrement"
+    assert _said(tex, "\\gls{sr2} has the largest error on \\oiii/\\hb\\ and the second "
+                      "largest, after Wiener\\,+\\,\\gls{mf}, on the Balmer decrement")
     assert _said(tex, "No method improves on the input")
-    assert _said(tex, "are the two worst on both")
     assert not re.search(r"second of (the )?eight", tex), \
         "paper still ranks SR2 second on the Balmer decrement (the amplitude-ratio result)"
     assert "integrated line fluxes" in " ".join(tex.split())
@@ -263,11 +429,16 @@ def test_flux_ratio_ranking(tex, flux_ratio_logmae):
 def test_flux_ratio_bias_and_scatter(tex, flux_ratio_stats):
     b, o = flux_ratio_stats["balmer"], flux_ratio_stats["o3hb"]
     for d in (b, o):
-        assert abs(d["ML (SR2)"]["bias"]) < 0.01, "SR2's median ratio is no longer unbiased"
-    for k in CLASSICAL:
+        assert abs(d["ML (SR2)"]["bias"]) < 0.1, "SR2's median ratio is no longer close"
+    others = [k for k in CLASSICAL if k != "MF"]
+    for k in others:
         bias = b[SNR_KEY[k]]["bias"]
-        assert 0.05 < bias < 0.25, f"{k}'s Balmer offset is {bias:+.2f}, paper says ~0.1 high"
-    assert np.median([b[SNR_KEY[k]]["bias"] for k in CLASSICAL]) == pytest.approx(0.1, abs=0.03)
+        assert 0.04 < bias < 0.16, f"{k}'s Balmer offset is {bias:+.2f}, paper says ~0.1 high"
+    med = np.median([b[SNR_KEY[k]]["bias"] for k in others])
+    assert med == pytest.approx(0.1, abs=0.03)
+    assert abs(b["ML (SR2)"]["bias"] - med) < 0.06, \
+        "SR2's Balmer offset is no longer 'a similar one'"
+    assert b["Wiener + MF"]["bias"] > 0.2, "the matched filter is no longer the exception"
     sr2 = b["ML (SR2)"]
     assert 1.8 < sr2["std"] / sr2["std_hr"] < 2.6, "SR2's Balmer scatter is not about twice"
     assert f"${sr2['std']:.2f}$ vs.\\ ${sr2['std_hr']:.2f}$" in tex, \
@@ -280,7 +451,7 @@ def test_sr2_integrated_flux_range(tex, fits):
         h, s = fits[f"HR target_{line}_flux"], fits[f"ML (SR2)_{line}_flux"]
         v = np.isfinite(h * s) & (fits[f"HR target_{line}_sn"] > 5) & (h > 0)
         vals.append(100.0 * float(np.median(s[v] / h[v])))
-    assert f"integrated flux {min(vals):.0f}--{max(vals):.0f}\\%" in " ".join(tex.split()), \
+    assert f"${min(vals):.0f}$--${max(vals):.0f}\\%$ of the reference's" in " ".join(tex.split()), \
         f"paper does not state the SR2 flux range {min(vals):.0f}-{max(vals):.0f}%"
 
 
@@ -294,20 +465,20 @@ def test_flux_ratio_spans(tex, flux_ratio_logmae):
 
 
 # ── line width as a ratio, and line centres (Section 4.6) ─────────────────────
-FIG5_LINES = ["Halpha", "OIII5007", "Hbeta", "OII3727"]      # figure 5's column order
-FIG5_CLASSICAL = ["LR", "Wiener", "Tikhonov", "TV", "RL", "Sparse", "MF"]
+FIG6_LINES = ["Halpha", "OIII5007", "Hbeta", "OII3727"]      # figure 6's column order
+FIG6_CLASSICAL = ["LR", "Wiener", "Tikhonov", "TV", "RL", "Sparse", "MF"]
 
 
 @pytest.fixture(scope="module")
-def fig5(cache):
+def fig6(cache):
     from specsrbench.data import load_cache
-    from specsrbench.figures.fig5_per_line_snr import compute
+    from specsrbench.figures.fig6_per_line_snr import compute
     return compute(load_cache(cache))
 
 
-def _span(fig5, key, methods, line=None, scale=1.0):
-    cols = [FIG5_LINES.index(line)] if line else range(4)
-    vals = [scale * fig5[key][m][j] for m in methods for j in cols]
+def _span(fig6, key, methods, line=None, scale=1.0):
+    cols = [FIG6_LINES.index(line)] if line else range(4)
+    vals = [scale * fig6[key][m][j] for m in methods for j in cols]
     return min(vals), max(vals)
 
 
@@ -319,63 +490,59 @@ def _kms(v):
 def test_reference_line_widths(tex, fits):
     med = [float(np.median(2.355e3 * fits[f"HR target_{ln}_sigma"][
         np.isfinite(fits[f"HR target_{ln}_sigma"]) & (fits[f"HR target_{ln}_sn"] > 5)]))
-        for ln in FIG5_LINES]
+        for ln in FIG6_LINES]
     lo, hi = np.floor(min(med)), np.ceil(max(med))
     assert _said(tex, f"only ${lo:.0f}$--${hi:.0f}$\\,nm wide"), \
         f"paper does not bracket the reference line widths {min(med):.1f}-{max(med):.1f} nm"
 
 
-def test_fwhm_relative_bias(tex, fig5):
-    """Figure 5 row 3: (FWHM_pred - FWHM_obs) / FWHM_obs, and the ratio it implies."""
-    lo, hi = _span(fig5, "fwhm_ratio", FIG5_CLASSICAL)
+def test_fwhm_relative_bias(tex, fig6):
+    """Figure 6 row 3: (FWHM_pred - FWHM_obs) / FWHM_obs, and the ratio it implies."""
+    lo, hi = _span(fig6, "fwhm_ratio", FIG6_CLASSICAL)
     assert _said(tex, f"make them ${lo:.0f}$--${hi:.0f}$ times as broad"), \
         f"paper does not state the classical width ratio {lo:.1f}-{hi:.1f}"
-    lo, hi = _span(fig5, "fwhm_rel", ["SR2"])
+    lo, hi = _span(fig6, "fwhm_rel", ["SR2"])
     lo_pct, hi_pct = 100 * round(lo, 1), 100 * round(hi, 1)
     assert _said(tex, f"broadens them by ${lo_pct:.0f}$--${hi_pct:.0f}\\%$"), \
         f"paper does not state the SR2 relative width bias {lo:.2f}-{hi:.2f}"
 
 
-def test_line_centre_offsets(tex, fig5):
+def test_line_centre_offsets(tex, fig6):
     def stated(pattern):
         m = re.search(pattern, tex)
         assert m, f"paper does not state a centre offset matching {pattern}"
         return float(m.group(1).replace("{,}", ""))
 
-    hi = _span(fig5, "centre_offset", ["SR2"])[1]
+    hi = _span(fig6, "centre_offset", ["SR2"])[1]
     bound = stated(r"line\s+within \$\{\\sim\}([0-9{},]+)\$\\,km")
     assert 0.9 * bound <= hi <= bound, f"paper bounds SR2's centres at {bound}, worst is {hi:.0f}"
-    assert hi / 299792.458 <= 0.001, "SR2's worst centre offset exceeds dz/(1+z) = 0.001"
+    assert round(hi / 299792.458, 3) == 0.001, "SR2's worst centre offset is not dz/(1+z) ~ 0.001"
 
-    ha = _span(fig5, "centre_offset", FIG5_CLASSICAL, "Halpha")
-    assert ha[0] <= _span(fig5, "centre_offset", ["SR2"], "Halpha")[0], \
-        "paper says the classical methods match SR2 on Halpha centres; they do not"
-    for line in ("OIII5007", "Hbeta", "OII3727"):
-        lo = _span(fig5, "centre_offset", FIG5_CLASSICAL, line)[0]
-        assert lo > _span(fig5, "centre_offset", ["SR2"], line)[1], \
-            f"a classical {line} centre is as good as SR2's, contrary to the text"
-
-    oiii = _span(fig5, "centre_offset", FIG5_CLASSICAL, "OIII5007")[1]
-    weak = max(_span(fig5, "centre_offset", FIG5_CLASSICAL, ln)[1]
-               for ln in ("Hbeta", "OII3727"))
-    assert oiii == pytest.approx(
-        stated(r"up to \$\{\\sim\}([0-9{},]+)\$\\,km\\,s\$\^\{-1\}\$ for \\oiii"), rel=0.05)
-    assert weak == pytest.approx(
-        stated(r"up to\s+\$\{\\sim\}([0-9{},]+)\$\\,km\\,s\$\^\{-1\}\$ for \\hb"), rel=0.05)
+    ha = _span(fig6, "centre_offset", FIG6_CLASSICAL, "Halpha")
+    assert ha[1] <= 1.05 * _span(fig6, "centre_offset", ["SR2"], "Halpha")[0], \
+        "paper says the classical methods do as well as SR2 on Halpha centres; they do not"
+    no_mf = [m for m in FIG6_CLASSICAL if m != "MF"]
+    assert _span(fig6, "centre_offset", no_mf, "OIII5007")[1] == pytest.approx(
+        stated(r"For \\oiii\\ the offset reaches \$\{\\sim\}([0-9{},]+)\$\\,km"), rel=0.05)
+    assert _span(fig6, "centre_offset", ["MF"], "OIII5007")[1] == pytest.approx(
+        stated(r"places it within \$\{\\sim\}([0-9{},]+)\$\\,km"), rel=0.1)
+    assert _span(fig6, "centre_offset", FIG6_CLASSICAL, "Hbeta")[1] == pytest.approx(
+        stated(r"For \\hb\\ and \\oii\\ it reaches \$\{\\sim\}([0-9{},]+)\$ and"), rel=0.05)
+    assert _span(fig6, "centre_offset", FIG6_CLASSICAL, "OII3727")[1] == pytest.approx(
+        stated(r"\$ and \$\{\\sim\}([0-9{},]+)\$\\,km\\,s\$\^\{-1\}\$\.  Many"), rel=0.05)
 
 
-def test_line_centre_shifts_are_systematic(tex, fig5):
-    hi = _span(fig5, "centre_bias", FIG5_CLASSICAL, "OIII5007")[1]
-    assert hi < 0, "not every classical [O III] centre is shifted blueward"
-    assert _said(tex, "which is drawn blueward toward $\\lambda$4959 and \\hb")
+def test_oiii_centres_are_no_longer_said_to_drift_blueward(tex):
+    """The blueward pull was the blend; the joint fit removes it (2026-11-30)."""
+    assert "drawn blue-ward" not in tex
 
 
-def test_line_centre_bound_fractions(tex, fig5):
-    """"Many fits reach the bound", so the classical offsets are lower limits."""
-    for line in ("Hbeta", "OII3727"):
-        frac = _span(fig5, "centre_at_bound", FIG5_CLASSICAL, line, scale=100)[1]
-        assert frac > 25, f"only {frac:.0f}% of classical {line} fits reach the bound"
-    assert _said(tex, "many fits reach the fitting bound and the offsets are lower limits")
+def test_line_centre_bound_fractions(tex, fig6):
+    """"Many [O II] fits reach the bound", so the classical offsets are lower limits."""
+    frac = _span(fig6, "centre_at_bound", FIG6_CLASSICAL, "OII3727", scale=100)[1]
+    assert frac > 25, f"only {frac:.0f}% of classical [O II] fits reach the bound"
+    assert _said(tex, "Many of the \\oii\\ fits reach the fitting bound, so these offsets are "
+                      "lower limits")
 
 
 # ── redshift dependence (Section 4.7) ─────────────────────────────────────────
@@ -397,29 +564,36 @@ def z_bins(cache, x_high, reconstructions):
     return rows
 
 
-def test_sr2_is_best_in_every_redshift_bin(z_bins):
+def test_methods_track_one_another_in_every_redshift_bin(tex, z_bins):
+    """Same shape across redshift, a few percent apart (Tikhonov is the outlier)."""
     for i, row in enumerate(z_bins):
-        best = min(row, key=row.get)
-        assert best == "ML (SR2)", f"bin {i} is led by {best}, not SR2"
+        spread = max(row.values()) / min(row.values()) - 1
+        assert spread < 0.06, f"bin {i}: the methods span {spread:.1%} in MAE"
+    curves = {k: np.array([row[k] for row in z_bins]) for k in z_bins[0]}
+    mean = np.mean(list(curves.values()), axis=0)
+    for k, v in curves.items():
+        r = np.corrcoef(v, mean)[0, 1]
+        assert r > 0.98, f"{k}'s MAE no longer follows the common redshift trend (r={r:.3f})"
+    assert _said(tex, "The eight methods track one another in every bin")
 
 
 @pytest.fixture(scope="module")
-def fig6(cache):
+def fig7(cache):
     from specsrbench.data import load_cache
-    from specsrbench.figures.fig6_redshift_mae import compute
+    from specsrbench.figures.fig7_redshift_mae import compute
     return compute(load_cache(cache))
 
 
-def test_figure6_plots_the_numbers_the_text_quotes(fig6, z_bins):
+def test_figure7_plots_the_numbers_the_text_quotes(fig7, z_bins):
     """The figure once pooled every pixel, padding included; the text did not."""
     for key, name in [("SR2", "ML (SR2)"), ("Wiener", "Wiener"), ("MF", "Wiener + MF")]:
-        got = np.round(fig6["mae"][key], 3)
+        got = np.round(fig7["mae"][key], 3)
         want = np.round([row[name] for row in z_bins], 3)
         assert np.array_equal(got, want), f"{key}: figure {got} vs text {want}"
 
 
-def test_redshift_noise_floor(tex, fig6, cache):
-    assert fig6["floor"][0] < fig6["floor"][-1], "the noise floor does not rise with redshift"
+def test_redshift_noise_floor(tex, fig7, cache):
+    assert fig7["floor"][0] < fig7["floor"][-1], "the noise floor does not rise with redshift"
     from specsrbench.data import load_cache
     c = load_cache(cache)
     err = np.where(c.valid, c.x_high_err, np.nan)
@@ -430,10 +604,10 @@ def test_redshift_noise_floor(tex, fig6, cache):
     assert _said(tex, "it accounts for most of the trend")
 
 
-def test_redshift_knee_is_where_wiener_error_stops_growing(tex, fig6, cache):
+def test_redshift_knee_is_where_wiener_error_stops_growing(tex, fig7, cache):
     """Noise-subtracted MSE: an unbiased estimate of error against the truth."""
     from specsrbench.data import load_cache
-    from specsrbench.figures.fig6_redshift_mae import bin_index
+    from specsrbench.figures.fig7_redshift_mae import bin_index
     c = load_cache(cache)
     err2 = np.where(c.valid, c.x_high_err, np.nan) ** 2
     d2 = np.where(c.valid, c.arrays["Wiener"] - c.x_high, np.nan) ** 2
@@ -441,36 +615,69 @@ def test_redshift_knee_is_where_wiener_error_stops_growing(tex, fig6, cache):
     own = [np.nanmean(d2[idx == b]) - np.nanmean(err2[idx == b]) for b in range(6)]
     peak = int(np.argmax(own))
     assert all(np.diff(own[:peak + 1]) > 0), f"Wiener's own error is not rising to its peak: {own}"
-    assert _said(tex, f"grows only up to $z \\approx {fig6['z_median'][peak]:.1f}$"), (
+    assert _said(tex, f"grows only up to $z \\approx {fig7['z_median'][peak]:.1f}$"), (
         f"paper does not place the knee at the bin where it peaks "
-        f"(z = {fig6['z_median'][peak]:.1f})")
+        f"(z = {fig7['z_median'][peak]:.1f})")
 
 
-def test_redshift_amplitude_trend(tex, fig6):
-    sr2 = fig6["amp"]["SR2"]
-    assert sr2[0] > sr2[-1], "SR2's amplitude does not fall with redshift"
-    assert _said(tex, f"falls from ${sr2[0]:.2f}$ in the lowest bin "
+def test_redshift_line_flux_trend(tex, fig7):
+    sr2 = fig7["amp"]["SR2"]
+    assert sr2[0] < sr2[-1], "SR2's line flux no longer rises with redshift"
+    assert _said(tex, f"rises from ${sr2[0]:.2f}$ of the reference's in the lowest bin "
                       f"to ${sr2[-1]:.2f}$ in the highest"), \
-        f"paper does not state SR2's amplitude trend {sr2[0]:.2f}-{sr2[-1]:.2f}"
-    cls = np.array([fig6["amp"][k] for k in fig6["amp"] if k != "SR2"])
-    assert 0.9 < cls.min() and cls.max() < 1.25, \
-        f"classical amplitudes span {cls.min():.2f}-{cls.max():.2f}; paper says near unity"
-    assert _said(tex, "every classical method stays near unity")
+        f"paper does not state SR2's line-flux trend {sr2[0]:.2f}-{sr2[-1]:.2f}"
+    cls = np.array([fig7["amp"][k] for k in fig7["amp"] if k not in ("SR2", "MF")])
+    assert 0.9 < cls.min() and cls.max() < 1.3, \
+        f"classical deconvolver line flux spans {cls.min():.2f}-{cls.max():.2f}"
+    assert _said(tex, "the classical deconvolvers keep the line flux at every redshift")
+    assert fig7["amp"]["MF"][0] < 0.7, "the matched filter no longer loses flux at low z"
 
 
-def test_a_spectrum_of_zeros_beats_the_classical_methods(tex, fig6):
-    """Above the stated redshift, and only there, zeros out-score every classical method."""
-    cls = [k for k in fig6["mae"] if k != "SR2"]
-    beats = [fig6["zero"][b] < min(fig6["mae"][k][b] for k in cls) for b in range(6)]
-    first = beats.index(True)
-    assert all(beats[first:]) and not any(beats[:first]), f"zeros win in bins {beats}"
-    assert _said(tex, f"above $z \\approx {fig6['edges'][first]:.1f}$ it scores "
-                      "lower than every classical"), \
-        f"paper does not state the redshift above which zeros win (z = {fig6['edges'][first]:.2f})"
+def test_halpha_significance_rises_with_redshift(tex, snr, cache):
+    z = np.load(cache / "z_test.npy")
+    h, s = snr["HR_Halpha"], snr["SR2_Halpha"]
+    v = np.isfinite(h) & np.isfinite(s) & (h > 5)
+    q = np.digitize(z, np.percentile(z[v], [25, 50, 75]))
+    r = [np.median((s / h)[v & (q == b)]) for b in range(4)]
+    assert all(np.diff(r) > 0), f"SR2's Halpha S/N ratio is not monotonic in z: {r}"
+    assert _said(tex, f"rises from ${r[0]:.2f}$ in the lowest redshift quartile "
+                      f"to ${r[-1]:.2f}$ in the highest"), \
+        f"paper does not state the Halpha S/N trend {r[0]:.2f}-{r[-1]:.2f}"
 
 
-def test_redshift_scalefree_cluster(tex, fig6):
-    sf = fig6["sf"]
+def test_halpha_gain_by_brightness_and_line_dominance(tex, snr, fits):
+    """Section 6: the S/N gain is largest where the data are noisiest."""
+    h, s = snr["HR_Halpha"], snr["SR2_Halpha"]
+    ha, o3 = fits["HR target_Halpha_amp"], fits["HR target_OIII5007_amp"]
+    v = np.isfinite(h) & np.isfinite(s) & (h > 5)
+    q = np.digitize(ha, np.nanpercentile(ha[v], [25, 50, 75]))
+    r = [np.median((s / h)[v & (q == b)]) for b in range(4)]
+    assert r[0] > r[-1]
+    assert _said(tex, f"falls monotonically from ${r[0]:.2f}\\times$ in the faintest \\ha\\ "
+                      f"amplitude quartile to ${r[-1]:.2f}\\times$ in the brightest")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        dom = ha / o3
+    vv = v & np.isfinite(dom) & (o3 > 0)
+    o3dom, hadom = np.median((s / h)[vv & (dom < 1)]), np.median((s / h)[vv & (dom >= 1)])
+    assert o3dom > hadom
+    assert _said(tex, f"ratio of ${o3dom:.2f}$ against ${hadom:.2f}$ for \\ha-dominated systems")
+
+
+def test_every_method_beats_a_spectrum_of_zeros(tex, fig7):
+    """On the common flux scale zeros lose to every method in every bin.
+
+    Until 2026-11-30 the paper said zeros beat every classical method above
+    z ~ 1.7, which was the prism-unit scale mismatch, not the methods.
+    """
+    for b in range(6):
+        worst = max(fig7["mae"][k][b] for k in fig7["mae"])
+        assert fig7["zero"][b] > worst * 1.05, f"bin {b}: zeros score {fig7['zero'][b]:.3f}"
+    assert _said(tex, "all lie well below the \\gls{mae} of a spectrum of zeros")
+    assert "it scores lower than every classical" not in tex
+
+
+def test_redshift_scalefree_cluster(tex, fig7):
+    sf = fig7["sf"]
     spread = max(100 * (max(sf[k][b] for k in sf) - min(sf[k][b] for k in sf))
                  / min(sf[k][b] for k in sf) for b in range(6))
     assert spread < 5, f"the scale-free metric separates the methods by {spread:.1f}% in a bin"
@@ -564,21 +771,58 @@ def test_residual_streaks_are_wings_not_missing_flux(line_residuals):
             assert bands["core"] < 0, f"{name} does not read low in the {line} core"
 
 
-def test_sr2_core_deficit_is_the_largest_and_wings_the_smallest(tex, line_residuals):
-    for line, label in (("Halpha", "Halpha"), ("OIII5007", "[OIII]")):
-        per_method = line_residuals[line]
-        sr2 = per_method["ML (SR2)"]["core"]
-        worst_classical = min(v["core"] for k, v in per_method.items()
-                              if k != "ML (SR2)")
-        assert sr2 < worst_classical, (
-            f"SR2's {label} core deficit ({sr2:.2f}) is no longer the largest "
-            f"(classical worst {worst_classical:.2f}); the paper says it is")
-    ha = line_residuals["Halpha"]
-    wings = [v["wing"] for k, v in ha.items() if k != "ML (SR2)"]
-    assert ha["ML (SR2)"]["wing"] < 0.5 * min(wings), \
-        "SR2's Halpha wings are no longer almost absent beside the classical ones"
-    assert _said(tex, "Its wings are almost absent, but its core deficit is the "
-                      "largest of any method")
+def test_sr2_has_the_shallowest_cores(tex, line_residuals):
+    """On the common flux scale SR2's cores are the *least* depleted.
+
+    In prism units they read as the most depleted (the paper said so until
+    2026-11-30), because every classical output was ~3x too large there.
+    """
+    for line in ("Halpha", "OIII5007"):
+        per = line_residuals[line]
+        sr2 = per["ML (SR2)"]
+        shallowest = max(v["core"] for k, v in per.items() if k != "ML (SR2)")
+        assert sr2["core"] > shallowest, f"{line}: SR2 core {sr2['core']:.2f} vs {shallowest:.2f}"
+        assert sr2["core"] < 0 < sr2["wing"], f"{line}: SR2 no longer shows the same pattern"
+    assert _said(tex, "Its line cores are the least depleted of any method")
+
+
+def test_sr2_scatter_by_wavelength(tex, cache):
+    """SR2's residual scatter is lowest below ~3 um and highest beyond it.
+
+    The paper said it "most closely tracks the noise floor" at every wavelength
+    until 2026-12-13, true only in prism units.  Figure 5(d) is the same excess,
+    weighted by the grating's precision.
+    """
+    wave = np.load(cache / "wl_high.npy")
+    hr = np.load(cache / "x_high.npy").astype(float)
+    err = np.load(cache / "flux_high_err.npz")
+    valid = err["valid_high"].astype(bool)
+    sigma = err["flux_high_err"] / err["hi_std"]
+    good = sigma[valid & np.isfinite(sigma) & (sigma > 0)]
+    sigma = np.maximum(sigma, np.percentile(good, 1))
+    arrays = {n: np.load(cache / f"{n}_cache.npy").astype(float)
+              for n in ("cubic", "wiener", "tikhonov", "tv", "rl", "sparse", "mf")}
+    arrays["sr2"] = np.load(cache / "ml_inference_cache.npz")["sr2_mean"].astype(float)
+    blue = wave < 2.9
+    scatter, weighted = {}, {}
+    for name, a in arrays.items():
+        d = a - hr
+        s = 1.4826 * np.median(np.abs(d - np.median(d, axis=0)), axis=0)
+        scatter[name] = (s[blue].mean(), s[~blue].mean())
+        w = np.where(valid, np.abs(d) / sigma, np.nan)
+        weighted[name] = (np.nanmean(np.nanmean(w, axis=1)),
+                          np.nanmean(w[:, blue]), np.nanmean(w[:, ~blue]))
+    others = [n for n in arrays if n != "sr2"]
+    assert scatter["sr2"][0] < min(scatter[n][0] for n in others)
+    excess = scatter["sr2"][1] / np.median([scatter[n][1] for n in others]) - 1
+    assert 0.15 < excess < 0.25, f"SR2's red scatter excess is {excess:.2f}"
+    assert _said(tex, r"is the lowest of any method below ${\sim}3\,\mu$m, but about $20\%$ higher")
+    total = weighted["sr2"][0] / np.median([weighted[n][0] for n in others]) - 1
+    assert 0.08 < total < 0.13, f"SR2's uncertainty-weighted excess is {total:.2f}"
+    assert weighted["sr2"][1] < 1.02 * np.median([weighted[n][1] for n in others])
+    assert weighted["sr2"][2] > 1.2 * np.median([weighted[n][2] for n in others])
+    assert _said(tex, r"\gls{sr2} has the largest error, by about $10\%$")
+    assert "most closely tracks" not in tex and "most closely approaches" not in tex
 
 
 # ── flux-ratio robustness check (Section 4.5) ────────────────────────────────
@@ -601,8 +845,9 @@ def test_strict_flux_ratio_conclusions_are_unchanged(tex, flux_ratio_strict, flu
     for key, d in flux_ratio_strict.items():
         assert min(d, key=d.get) == "Cubic (LR)", \
             f"interpolation is no longer best on {key} under the strict cut"
-        assert _two_worst(d) == {"ML (SR2)", "Wiener + MF"}, \
-            f"SR2 and the matched filter are no longer the two worst on {key} under the strict cut"
+    assert max(o, key=o.get) == "ML (SR2)", "SR2 is no longer worst on [O III]/Hbeta, strict cut"
+    assert sorted(b, key=b.get)[-2:] == ["ML (SR2)", "Wiener + MF"], \
+        "SR2 is no longer second worst on the Balmer decrement under the strict cut"
     assert _said(tex, "leaves these conclusions unchanged")
     for name in b:
         assert b[name] < flux_ratio_logmae["balmer"][name] + 0.01 and \
@@ -655,3 +900,46 @@ def test_toy_claims_hold(tex):
         "stronger Tikhonov regularization no longer reduces the toy ringing"
     assert peak(tight) < peak(loose), \
         "stronger Tikhonov regularization no longer costs peak amplitude"
+
+
+def test_what_each_method_changes(tex, reconstructions, wave, cache):
+    """Figure 4: method - cubic (a block of figure 3 until 2026-12-14)."""
+    z = np.load(cache / "z_test.npy")
+    base = reconstructions["Cubic (LR)"]
+    stats = {}
+    for name, arr in reconstructions.items():
+        if name == "Cubic (LR)":
+            continue
+        r = np.asarray(arr, float) - base
+        core, wing = [], []
+        for lam_rest in (0.6563, 0.5007):
+            cen = lam_rest * (1.0 + z)
+            d = np.abs(wave[None, :] - cen[:, None]) * 1000.0
+            on = ((cen > wave[0] + 0.05) & (cen < wave[-1] - 0.05))[:, None]
+            core.append(np.nanmean(r[(d < 3) & on]))
+            wing.append(np.nanmean(r[(d >= 6) & (d < 20) & on]))
+        stats[name] = (core, wing, np.nanmean(np.abs(r[:, wave < 1.6])),
+                       np.nanmean(np.abs(r)))
+    deconv = ["Wiener", "Tikhonov", "TV", "R-L", "Sparse"]
+    cores = [c for k in deconv for c in stats[k][0]]
+    assert 0.05 <= min(cores) and max(cores) <= 0.45, f"classical core changes {cores}"
+    for k in deconv:
+        for c, w in zip(stats[k][0], stats[k][1]):
+            assert 0 <= w < c, f"{k}: wings no longer raised by less than the core"
+    assert _said(tex, "raising the line cores by $0.1$--$0.4$ in normalized flux")
+    cls = [k for k in stats if k != "ML (SR2)"]
+    assert max(cls, key=lambda k: stats[k][3]) == "Tikhonov"
+    blue = sorted(stats[k][2] for k in cls)
+    assert stats["Tikhonov"][2] == blue[-1] and blue[-1] > 2.5 * blue[-2]
+    assert sorted(cls, key=lambda k: stats[k][3])[:2] == ["R-L", "Sparse"] or \
+        set(sorted(cls, key=lambda k: stats[k][3])[:2]) == {"R-L", "Sparse"}
+    for k in ("Wiener + MF", "ML (SR2)"):
+        assert all(w < 0 < c for c, w in zip(stats[k][0], stats[k][1])), \
+            f"{k} no longer moves flux from the wings into the cores"
+    assert stats["ML (SR2)"][3] > 3 * max(stats[k][3] for k in cls)
+    # Caption: only SR2 shifts the continuum (per-spectrum median offset).
+    off = {k: np.median(np.abs(np.nanmedian(
+        (np.asarray(reconstructions[k], float) - base)[:, wave > 2.9], axis=1)))
+        for k in stats}
+    assert _said(tex, "shifts the continuum level")
+    assert off["ML (SR2)"] > 0.05 and max(off[k] for k in cls) < 0.005, off

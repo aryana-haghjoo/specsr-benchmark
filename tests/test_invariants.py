@@ -17,26 +17,37 @@ BASE = "Cubic (LR)"          # the no-deconvolution baseline
 # ── guard 1: amplitude ────────────────────────────────────────────────────────
 @pytest.mark.parametrize("method", CLASSICAL)
 def test_classical_methods_preserve_amplitude(method, reconstructions, x_high, valid):
-    """No published classical method may rescale the spectrum.
+    """No published classical method may rescale its input.
+
+    Measured against the method's own input (cubic LR on the same scale), not
+    the target: on the common flux scale a correctly scaled prism spectrum
+    carries ~1/3 of the grating's std because its lines are broad, so the
+    target is the wrong yardstick (changed 2026-11-30).
 
     Regression: Wiener tuned to snr=0.8 had DC gain 0.444 and scored best on
     MAE while sitting at 42% of the reference's amplitude.
     """
-    r = std_ratio(reconstructions[method], x_high, valid)
+    r = (std_ratio(reconstructions[method], x_high, valid)
+         / std_ratio(reconstructions[BASE], x_high, valid))
     assert STD_RATIO_LO <= r <= STD_RATIO_HI, \
-        f"{method} amplitude ratio {r:.3f} outside [{STD_RATIO_LO}, {STD_RATIO_HI}]"
+        f"{method} amplitude over its input {r:.3f} outside [{STD_RATIO_LO}, {STD_RATIO_HI}]"
 
 
-def test_ml_amplitude_deficit_is_still_present(reconstructions, x_high, valid):
-    """The ML model does NOT satisfy the amplitude guard, and the paper says so.
+def test_ml_line_flux_deficit_is_still_present(fits):
+    """SR2 recovers less integrated line flux than the reference; classical do not.
 
-    This is a characterisation test: if SR2 is ever retrained and this passes,
-    the paper's central claim about shrinkage needs revisiting rather than the
-    test being deleted.
+    A characterisation test.  The amplitude diagnostic on the common flux
+    scale is integrated line flux (``metrics.line_flux_ratio``), and the paper
+    says SR2 sits near 0.8 of it while every classical deconvolver keeps the
+    flux.  If SR2 is retrained and this fails, the claim needs revisiting
+    rather than the test being deleted.
     """
-    r = std_ratio(reconstructions["ML (SR2)"], x_high, valid)
-    assert r < STD_RATIO_LO, \
-        f"SR2 amplitude ratio is now {r:.3f}; the shrinkage argument must be rechecked"
+    from specsrbench.metrics import line_flux_ratio
+    sr2 = line_flux_ratio(fits, "ML (SR2)", LINES)
+    assert sr2 < 0.9, f"SR2 now recovers {sr2:.2f} of the line flux"
+    for m in ("Cubic (LR)", "Wiener", "Tikhonov", "TV", "R-L", "Sparse"):
+        r = line_flux_ratio(fits, m, LINES)
+        assert 0.9 <= r <= 1.3, f"{m} line-flux ratio {r:.2f}"
 
 
 # ── guard 2: line preservation ────────────────────────────────────────────────
@@ -100,21 +111,20 @@ def test_scalefree_spread_is_small(reconstructions, x_high, valid):
     assert spread < 0.05, f"scale-free spread is {spread:.1%}, paper claims ~1%"
 
 
-def test_ml_does_not_lead_on_the_scalefree_metric(reconstructions, x_high, valid):
-    """The paper states SR2 ranks near the bottom once shrinkage is removed."""
-    vals = {k: mae_scalefree(v, x_high, valid) for k, v in reconstructions.items()}
-    order = sorted(vals, key=vals.get)
-    assert order.index("ML (SR2)") >= len(order) - 3, \
-        f"SR2 now ranks {order.index('ML (SR2)') + 1} of {len(order)} on scale-free MAE"
-    assert vals["ML (SR2)"] > vals[BASE], \
-        "SR2 now beats cubic interpolation scale-free; the paper's claim must be updated"
+def test_ml_leads_pixel_metrics_only_marginally(reconstructions, x_high, valid):
+    """SR2 is first on raw and scale-free MAE, by at most a few percent.
 
-
-def test_ml_still_leads_on_raw_mae(reconstructions, x_high, valid):
-    """The other half of the paper's point: raw MAE ranks it first."""
-    vals = {k: mae(v, x_high, valid) for k, v in reconstructions.items()}
-    assert min(vals, key=vals.get).startswith("ML"), \
-        "raw MAE no longer favours the ML model; the contrast in the paper is stale"
+    Until 2026-11-30 the paper said SR2 led raw MAE by 30% and ranked seventh
+    scale-free.  Both came from scoring classical outputs in the prism's
+    z-score units; on the common flux scale SR2 leads both, narrowly.
+    """
+    for metric in (mae, mae_scalefree):
+        vals = {k: metric(v, x_high, valid) for k, v in reconstructions.items()}
+        best = min(vals, key=vals.get)
+        assert best == "ML (SR2)", f"{metric.__name__}: {best} now leads"
+        classical = min(v for k, v in vals.items() if k != "ML (SR2)")
+        lead = 1.0 - vals["ML (SR2)"] / classical
+        assert 0.0 < lead < 0.03, f"{metric.__name__}: SR2 leads by {lead:.1%}"
 
 
 def test_summary_csv_matches_recomputation(cache, reconstructions, x_high, valid):
@@ -128,6 +138,8 @@ def test_summary_csv_matches_recomputation(cache, reconstructions, x_high, valid
         if name not in rows:
             continue
         assert float(rows[name]["MAE"]) == pytest.approx(mae(arr, x_high, valid), abs=1e-3)
+        assert float(rows[name]["MAE_scalefree"]) == pytest.approx(
+            mae_scalefree(arr, x_high, valid), abs=1e-3)
         assert float(rows[name]["std_ratio"]) == pytest.approx(
             std_ratio(arr, x_high, valid), abs=1e-3)
 

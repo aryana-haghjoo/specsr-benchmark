@@ -12,6 +12,15 @@ error norm has all four available to it.
 The rule that came out of it: **a number is only safe if a test recomputes
 it.**
 
+Before any of the four comes a fifth, more basic trap: **score every method in
+the same units.** The prism input and the grating reference are z-scored
+separately, and the grating's standard deviation is about three times the
+prism's. A classical output left in the prism's units is about three times too
+large against the reference, and a model trained to predict the reference in its
+own units looks 30% better for it. Every score in this benchmark, and every
+tuning objective, is taken after `classical.to_reference_scale` has put the
+output on the grating's scale.
+
 ---
 
 ## 1. Smoothing
@@ -34,7 +43,11 @@ scoring better than the input they came from.
 absolute error falls for any noise level, regardless of whether the estimate
 resolved anything.
 
-**Guard.** Output standard deviation within [0.90, 1.15] of the target's.
+**Guard.** Output standard deviation within [0.90, 1.15] of the method's own
+input. It was once measured against the target's, which was the same thing only
+while input and target were each z-scored to unit variance. On one flux scale a
+correctly scaled prism spectrum carries about a third of the grating's variance,
+because its lines are broad, so the input is the yardstick.
 
 **Why guard 1 cannot see it.** Line S/N is amplitude over sideband noise. A
 global rescale multiplies both and leaves the ratio exactly unchanged. Every
@@ -46,8 +59,9 @@ metric *and* an amplitude ratio, never on MAE alone.
 DC gain `1/(1 + 1/snr)` — 0.91 at snr = 10, 0.44 at snr = 0.8. Tuning it
 against MAE drove `snr` toward zero. The filter is now normalised to unit gain
 at zero frequency, which keeps its shape and removes its ability to buy MAE
-with a rescale. The deep-learning model is subject to exactly the same effect
-and is not immune to it: SR2's output sits at 0.54 of the reference's scale.
+with a rescale. For a deep-learning model the same question is asked in
+physical terms, as the fraction of integrated line flux it recovers
+(`metrics.line_flux_ratio`); SR2 recovers about 80%.
 
 ## 3. Blurring
 

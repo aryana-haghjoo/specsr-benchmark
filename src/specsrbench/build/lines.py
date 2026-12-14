@@ -14,7 +14,7 @@ grid:
   reference's own lines would fit at the boundary and come out systematically
   too wide.  The floor is now half the local pixel.
 * ``flux_high`` / ``flux_high_err`` come from ``eval_set.npz`` rather than the
-  135 MB raw dataset, which removed figure 4's only raw-data dependency.
+  135 MB raw dataset, which removed figure 5's only raw-data dependency.
 
 The method label ``R-L (30 it)`` becomes ``R-L``: 30 iterations is not what the
 retuned pipeline runs, and a label that states a wrong iteration count is worse
@@ -143,56 +143,88 @@ C_KMS = 299792.458
 # H-beta, [O III] 4959 and [O III] 5007: three lines within 9000 km/s that the
 # prism merges into one feature.
 HBETA_OIII_REST_UM = (0.486133, 0.495891, 0.500684)
-#: The lines whose flux comes from the joint fit, and their column in it.
+#: The lines measured by the joint fit, and their column in it.
 JOINT_LINES = {"Hbeta": 0, "OIII5007": 2}
 
 
-def fit_hbeta_oiii(wavelength, flux, z, *, window_kms: float = 20000.0,
-                   sigma_lo_kms: float = 40.0, sigma_hi_kms: float = 3000.0):
-    """Joint fit of H-beta and the [O III] doublet: three Gaussians, one width.
+def fit_hbeta_oiii(wavelength, flux, z, *, fit_halfwin: float = 0.25,
+                   core_halfwin: float = 0.05, sb_max: float = 0.15,
+                   mu_bounds_half: float = 0.01, sigma_lo_kms: float = 35.0,
+                   sigma_hi_kms: float = 20000.0):
+    """Joint fit of H-beta and the [O III] doublet: one width, two centres.
 
-    The model ``specsr.linefit.fit_hbeta_oiii`` uses for paper 1's line-flux
-    figure, ported so the flux of a line means the same thing in both papers.
-    A single Gaussian cannot measure the *flux* of these lines at prism
-    resolution: centred on H-beta it widens until it holds the [O III] lines as
-    well, and centred on 5007 it absorbs 4959.  Fitting the three together at
-    fixed centres with a shared velocity width assigns the blended flux to the
-    right line.  Amplitudes are bounded non-negative.
+    Every line metric for H-beta and [O III] 5007 -- amplitude, width, centre,
+    S/N and integrated flux -- comes from this fit (since 2026-11-30; before
+    that only the fluxes did, and the other metrics fitted one Gaussian per
+    line).  A single Gaussian cannot measure these lines at prism resolution:
+    centred on 5007 it absorbs 4959, and centred on H-beta it widens or drifts
+    toward the doublet, so the width and centre it reports for a blurred
+    spectrum are partly the blend.  Here the three are fitted together with a
+    shared velocity width, so the blend is assigned to the right line.
 
-    Returns ``(amps, sigmas_um)``, each of length three in the order H-beta,
-    4959, 5007, or ``None`` when the lines fall off the grid, the window holds
-    a non-finite pixel, or the fit fails.
+    The doublet shares one centre (the two lines are locked by atomic physics)
+    and H-beta has its own, each free within +-10 nm like :func:`fit_gauss`.
+    One shift for all three was tried and rejected: SR2 places H-beta and
+    [O III] a few hundred km/s apart relative to each other, against line
+    widths of ~100 km/s, so a shift fitted to [O III] missed H-beta and cut
+    SR2's H-beta flux to 0.60 of the reference's, where fixed centres measure
+    0.87.  That is a measurement convention penalising a reconstruction, not
+    a property of it.
+
+    The other conventions also follow :func:`fit_gauss`: a +-0.25 um window
+    around the doublet with a linear continuum, and S/N = amplitude over the
+    MAD-scaled scatter of sidebands 0.05-0.15 um from the *nearest* of the
+    three lines.  Amplitudes are non-negative, as in paper 1's model.
+
+    Returns ``(amps, sigmas_um, sn, mus_um)``, each of length three in the
+    order H-beta, 4959, 5007, or ``None`` when the lines fall off the grid,
+    the window or sidebands are too sparse, or the fit fails.
     """
     centres = np.asarray(HBETA_OIII_REST_UM) * (1.0 + float(z))
     lam0 = 0.5 * (centres[1] + centres[2])
-    v_all = (wavelength - lam0) / lam0 * C_KMS
-    m = np.abs(v_all) <= window_kms
-    if centres[0] < wavelength[0] or centres[2] > wavelength[-1] or m.sum() < 30:
+    if centres[0] < wavelength[0] or centres[2] > wavelength[-1]:
         return None
-    v, y = v_all[m], flux[m]
-    if not np.isfinite(y).all():
+    fit_m = np.abs(wavelength - lam0) <= fit_halfwin
+    fit_m &= np.isfinite(flux)
+    near = np.min(np.abs(wavelength[:, None] - centres[None, :]), axis=1)
+    sb_m = fit_m & (near >= core_halfwin) & (near <= sb_max)
+    if fit_m.sum() < 15 or sb_m.sum() < 30:
         return None
-    vc = (centres - lam0) / lam0 * C_KMS
+    x, y = wavelength[fit_m], np.asarray(flux, dtype=np.float64)[fit_m]
+    y_sb = np.asarray(flux, dtype=np.float64)[sb_m]
+    sc = max(1.4826 * float(np.median(np.abs(y_sb - np.median(y_sb)))), 1e-3)
+    med = float(np.median(y_sb))
+    dv_hb = mu_bounds_half / centres[0] * C_KMS
+    dv_o3 = mu_bounds_half / centres[2] * C_KMS
+
+    def mus_of(p):
+        dv = np.array([p[2], p[3], p[3]])
+        return centres * (1.0 + dv / C_KMS)
 
     def model(p):
-        g = p[0] + p[1] * v
-        for amp, v0 in zip(p[3:], vc, strict=True):
-            g = g + amp * np.exp(-0.5 * ((v - v0) / p[2]) ** 2)
+        c0, c1, _dvh, _dvo, sv = p[:5]
+        g = c0 + c1 * (x - lam0)
+        for amp, mu in zip(p[5:], mus_of(p), strict=True):
+            g = g + amp * np.exp(-0.5 * ((x - mu) / (sv / C_KMS * mu)) ** 2)
         return g
 
-    med = float(np.median(y))
     amp0 = max(float(np.max(y) - med), 1e-6)
-    p0 = [med, 0.0, 300.0, amp0 * 0.3, amp0 / 3.33, amp0]
-    lo = [-np.inf, -np.inf, sigma_lo_kms, 0.0, 0.0, 0.0]
-    hi = [np.inf, np.inf, sigma_hi_kms, np.inf, np.inf, np.inf]
-    r = least_squares(lambda p: model(p) - y, p0, bounds=(lo, hi),
-                      max_nfev=4000, method="trf")
+    p0 = [med, 0.0, 0.0, 0.0, 500.0, amp0 * 0.3, amp0 / 3.0, amp0]
+    lo = [-np.inf, -np.inf, -dv_hb, -dv_o3, sigma_lo_kms, 0.0, 0.0, 0.0]
+    hi = [np.inf, np.inf, dv_hb, dv_o3, sigma_hi_kms, np.inf, np.inf, np.inf]
+    try:
+        r = least_squares(lambda p: (model(p) - y) / sc, p0, bounds=(lo, hi),
+                          max_nfev=4000, method="trf")
+    except Exception:
+        return None
     if not r.success:
         return None
     # An amplitude pinned at its lower bound comes back as a denormal-sized
     # positive number, not as zero; it is a non-detection and is returned as one.
-    amps = np.array([a if a > 1e-4 * amp0 else 0.0 for a in r.x[3:]])
-    return amps, float(r.x[2]) / C_KMS * centres
+    amps = np.array([a if a > 1e-4 * amp0 else 0.0 for a in r.x[5:]])
+    mus = mus_of(r.x)
+    sigmas = r.x[4] / C_KMS * mus
+    return amps, sigmas, amps / sc, mus
 
 
 def joint_fits(wave, arr, z):
@@ -202,39 +234,48 @@ def joint_fits(wave, arr, z):
     for i in range(len(z)):
         r = fit_hbeta_oiii(wave, arr[i], z[i])
         if r is not None:
-            amps[i], sigs[i] = r
+            amps[i], sigs[i] = r[0], r[1]
     return amps, sigs
 
 
-def line_fluxes(label, fit_data, joint):
+def measure_line(wave, y, z, line, rest_um):
+    """``(amp, sigma_um, S/N, centre_um)`` of one diagnostic line, or NaNs.
+
+    H-beta and [O III] 5007 from the joint fit, everything else from a single
+    Gaussian.  The tuner's guards and the paper's metrics both call this, so
+    the line a parameter was chosen on is the line the paper measures.
+    """
+    if line in JOINT_LINES:
+        r = fit_hbeta_oiii(wave, y, z)
+        if r is None:
+            return (np.nan,) * 4
+        c = JOINT_LINES[line]
+        return float(r[0][c]), float(r[1][c]), float(r[2][c]), float(r[3][c])
+    return fit_gauss(wave, y, rest_um * (1.0 + z), return_mu=True)
+
+
+def line_fluxes(label, fit_data):
     """Integrated flux of each diagnostic line, ``sqrt(2 pi) * amp * sigma``.
 
-    H-alpha and [O II] take the single-Gaussian fit already in ``fit_data``;
-    H-beta and [O III] 5007 take the joint fit.  ``_flux_amp`` is the amplitude
-    of whichever fit supplied the flux, which is what a detection cut on the
-    flux measurement has to be applied to.
+    Every line's amplitude and width already come from the fit that measures
+    it -- the joint fit for H-beta and [O III] -- so the flux is that fit's
+    integral.  ``_flux_amp`` is the amplitude a detection cut on the flux
+    measurement has to be applied to.
     """
-    amps, sigs = joint
     out = {}
     for lname, _ in LINES:
-        if lname in JOINT_LINES:
-            a, sg = amps[:, JOINT_LINES[lname]], sigs[:, JOINT_LINES[lname]]
-        else:
-            a, sg = fit_data[f"{label}_{lname}_amp"], fit_data[f"{label}_{lname}_sigma"]
+        a, sg = fit_data[f"{label}_{lname}_amp"], fit_data[f"{label}_{lname}_sigma"]
         out[f"{label}_{lname}_flux"] = np.sqrt(2.0 * np.pi) * a * sg
         out[f"{label}_{lname}_flux_amp"] = np.asarray(a, dtype=np.float64).copy()
     return out
 
 
-def _joint_task(job):
-    label, arr = job
-    return label, joint_fits(WAVE, arr, Z)
-
-
 def method_arrays():
     """Every reconstruction, and the reference, keyed by its fit-cache label."""
     return {
-        "Cubic (LR)": X_LOW,
+        # On the reference's scale, written by the classical stage; x_low.npy
+        # stays in the prism's units because it is the deconvolvers' input.
+        "Cubic (LR)": np.load(OUT / "cubic_cache.npy").astype(np.float64),
         "Wiener": np.load(OUT / "wiener_cache.npy").astype(np.float64),
         "Tikhonov": np.load(OUT / "tikhonov_cache.npy").astype(np.float64),
         "TV": np.load(OUT / "tv_cache.npy").astype(np.float64),
@@ -246,12 +287,10 @@ def method_arrays():
     }
 
 
-def add_line_fluxes(fit_data, arrays):
+def add_line_fluxes(fit_data):
     """Add the ``_flux`` / ``_flux_amp`` arrays for every method to ``fit_data``."""
-    with Pool(NPROC) as p:
-        joint = dict(p.map(_joint_task, [(lab, arrays[lab]) for lab, _ in LABELS]))
     for lab, _ in LABELS:
-        fit_data.update(line_fluxes(lab, fit_data, joint[lab]))
+        fit_data.update(line_fluxes(lab, fit_data))
     return fit_data
 
 
@@ -263,9 +302,9 @@ def _task(job):
     mus = np.full(N, np.nan)
     clipped = 0
     for i in range(N):
-        mu0 = lam0 * (1.0 + Z[i])
-        amps[i], sigs[i], sns[i], mus[i] = fit_gauss(WAVE, arr[i], mu0, return_mu=True)
+        amps[i], sigs[i], sns[i], mus[i] = measure_line(WAVE, arr[i], Z[i], lname, lam0)
         if np.isfinite(sigs[i]):
+            mu0 = lam0 * (1.0 + Z[i])
             j = int(np.argmin(np.abs(WAVE - mu0)))
             fit_m = (WAVE >= mu0 - 0.25) & (WAVE <= mu0 + 0.25)
             dx = float(np.median(np.diff(WAVE[fit_m]))) if fit_m.sum() > 1 else DPIX[j]
@@ -313,7 +352,7 @@ def main(argv=None) -> int:
              sr2_mean=(np.asarray(E["sr2"], dtype=np.float64) - HI_M) / HI_S,
              zhat=np.asarray(E["z_pred"], dtype=np.float64))
 
-    # figure 4 normalises residuals by the flux errors; supply them from the
+    # figure 5 normalises residuals by the flux errors; supply them from the
     # eval set so it no longer needs the 135 MB raw dataset.
     #
     # flux_high_err marks invalid pixels with a sentinel of 1.0, which against
@@ -356,9 +395,9 @@ def main(argv=None) -> int:
         print(f"  {label:13s} {lname:10s} {nv:4d}/{N}   {np.nanmedian(sns):8.2f}   "
               f"{clipped:4d} ({100.0 * clipped / max(nv, 1):.1f}%)")
 
-    # Integrated fluxes, with H-beta and [O III] from a joint fit.  The flux
-    # ratios of section 4.5 are built from these, not from the amplitudes.
-    add_line_fluxes(fit_data, arrays)
+    # Integrated fluxes.  The flux ratios of section 5.5 are built from these,
+    # not from the amplitudes.
+    add_line_fluxes(fit_data)
     np.savez(OUT / "fit_params_cache.npz", **fit_data)
     np.savez(OUT / "snr.npz", **snr_data)
     for m in ("Tikhonov", "TV", "Sparse"):

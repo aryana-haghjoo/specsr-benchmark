@@ -14,11 +14,11 @@ survey data and no configuration.
 
 What the numbers off it mean
 ----------------------------
-24 galaxies, not 572.  The *ordering* of the methods reproduces and so does the
-lesson -- SR2 leads raw MAE by ~30% at 0.58 of the reference amplitude, and
-ranks last once that is corrected for -- but the individual figures carry the
-error bar of a 24-spectrum sample and are not the paper's.  Quote the paper for
-the paper's numbers.
+24 galaxies, not 572.  The lesson reproduces -- on one flux scale every method
+scores within a few percent at the pixel level, and scored in the prism's own
+units instead SR2 appears to lead by ~30% -- but the individual figures carry
+the error bar of a 24-spectrum sample and are not the paper's.  Quote the paper
+for the paper's numbers.
 
 The galaxies are the evaluation set sorted by redshift and sampled at evenly
 spaced ranks, so they are held out by construction and span z = 0.31 to 13.86
@@ -169,6 +169,28 @@ class Sample:
         """Pixels where the grating reference is real, not padding."""
         return np.asarray(self._d["valid"], dtype=bool)
 
+    # ── flux scale ────────────────────────────────────────────────────────────
+    def to_reference_scale(self, arr) -> np.ndarray:
+        """An output in the prism's z-score units, on the grating's scale.
+
+        The two spectra are z-scored separately, and the grating's standard
+        deviation is ~3x the prism's (narrow lines, noisier pixels), so a
+        classical output scored as it stands is ~3x too large against the
+        reference.  This goes through physical flux with the prism's moments
+        and back with the grating's -- the scale the reference and SR2 are on.
+        See :func:`specsrbench.classical.to_reference_scale`.
+        """
+        from . import classical as C
+
+        missing = [k for k in ("lo_mean", "lo_std", "hi_mean", "hi_std")
+                   if k not in self._d.files]
+        if missing:
+            raise KeyError(
+                f"this sample archive predates the common flux scale and lacks "
+                f"{missing}; update specsrbench and re-download the sample")
+        return C.to_reference_scale(arr, *(self._d[k] for k in
+                                           ("lo_mean", "lo_std", "hi_mean", "hi_std")))
+
     # ── metadata ──────────────────────────────────────────────────────────────
     @cached_property
     def params(self) -> dict:
@@ -212,7 +234,7 @@ class Sample:
         return [(k, lab, rest * (1 + z)) for k, lab, rest in LINES
                 if lo + 0.05 < rest * (1 + z) < hi - 0.05]
 
-    def reconstruct(self, methods=None) -> dict[str, np.ndarray]:
+    def reconstruct(self, methods=None, *, scale: str = "reference") -> dict[str, np.ndarray]:
         """Run the classical baselines at the tuned parameters.
 
         Returns ``{display name: array}`` including the two reconstructions that
@@ -220,8 +242,16 @@ class Sample:
         the precomputed prediction -- so the result is the full comparison table
         rather than only the part that had to be computed.
 
+        ``scale="reference"`` (the default) puts every classical output on the
+        grating's flux scale, which is how the paper scores them.
+        ``scale="prism"`` leaves them in the prism's own z-score units, where
+        they are ~3x too large against the reference: it exists to show what
+        that mistake does to a benchmark, not to score with.
+
         Takes a few seconds for all six on 24 spectra.
         """
+        if scale not in ("reference", "prism"):
+            raise ValueError(f"scale must be 'reference' or 'prism', not {scale!r}")
         from . import classical as C
 
         want = list(methods) if methods is not None else list(_CLASSICAL)
@@ -244,6 +274,8 @@ class Sample:
         out = {"Cubic (LR)": self.x_low}
         for name in want:
             out[name] = np.asarray(runners[name](), dtype=np.float64)
+        if scale == "reference":
+            out = {k: self.to_reference_scale(v) for k, v in out.items()}
         out["ML (SR2)"] = self.sr2
         return out
 

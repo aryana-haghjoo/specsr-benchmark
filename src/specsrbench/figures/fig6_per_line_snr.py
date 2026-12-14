@@ -1,4 +1,4 @@
-"""Figure 5 -- per-line behaviour: S/N, line shape and position, detection.
+"""Figure 6 -- per-line behaviour: S/N, line shape and position, detection.
 
 Six rows over the four diagnostic lines, ordered so that what an observer
 measures from a line comes first:

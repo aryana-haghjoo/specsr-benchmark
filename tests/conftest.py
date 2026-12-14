@@ -6,7 +6,7 @@ Tests are split by what they need:
   no data files, no specsr, no torch.  They run anywhere in seconds.
 * ``test_cache_integrity``, ``test_invariants`` and ``test_paper_consistency``
   need ``cache_logR_tuned/`` and skip cleanly without it.
-* ``test_figures`` is the end-to-end pass -- it builds all six figures and
+* ``test_figures`` is the end-to-end pass -- it builds all seven figures and
   checks the numbers they print -- and is marked ``slow``.
 """
 from __future__ import annotations
@@ -70,10 +70,15 @@ def fits(cache):
 
 @pytest.fixture(scope="session")
 def reconstructions(cache):
-    """Every method's reconstruction, in the target's normalised units."""
+    """Every method's reconstruction, on the target's flux scale.
+
+    ``cubic_cache.npy``, not ``x_low.npy``: the latter is the prism input in
+    its own z-score units, which is what the deconvolvers are given and not
+    what anything is scored in (see ``classical.to_reference_scale``).
+    """
     ml = np.load(cache / "ml_inference_cache.npz")
     out = {
-        "Cubic (LR)": np.load(cache / "x_low.npy"),
+        "Cubic (LR)": np.load(cache / "cubic_cache.npy"),
         "Wiener": np.load(cache / "wiener_cache.npy"),
         "Tikhonov": np.load(cache / "tikhonov_cache.npy"),
         "TV": np.load(cache / "tv_cache.npy"),
@@ -117,3 +122,30 @@ def mae_scalefree(pred, truth, mask):
     den = np.nansum(np.where(mask, p * p, np.nan), axis=1)
     k = np.where(den > 0, num / den, 1.0)[:, None]
     return float(np.nanmean(np.nanmean(np.abs(np.where(mask, p * k - truth, np.nan)), axis=1)))
+
+
+def strip_rev(tex: str) -> str:
+    """``tex`` with every ``\\rev{...}`` wrapper removed and its content kept.
+
+    ``\\rev`` bolds revised text for co-authors.  It is markup, not content,
+    and a sentence the tests look for may straddle two wrapped sentences.
+    """
+    out, i, depth_stack = [], 0, []
+    while i < len(tex):
+        if tex.startswith("\\rev{", i):
+            depth_stack.append(0)
+            i += 5
+            continue
+        c = tex[i]
+        if depth_stack:
+            if c == "{":
+                depth_stack[-1] += 1
+            elif c == "}":
+                if depth_stack[-1] == 0:
+                    depth_stack.pop()
+                    i += 1
+                    continue
+                depth_stack[-1] -= 1
+        out.append(c)
+        i += 1
+    return "".join(out)

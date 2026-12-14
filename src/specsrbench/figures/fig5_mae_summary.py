@@ -1,12 +1,16 @@
-"""Figure 4 -- global reconstruction fidelity, five ways.
+"""Figure 5 -- global reconstruction fidelity, five ways.
 
-Five bar panels over the eight methods.  The top row is the paper's central
-argument read left to right: raw MAE, where SR2 leads by 30%; the amplitude
-ratio, where it sits at 0.54 of the reference's scale; and the scale-free MAE,
-where every method is level.  Absolute error against a noisy reference falls
-when you shrink toward zero, whatever the reconstruction quality, and the third
-panel is the same comparison with that route closed.  The bottom row is MAE
-normalised by the reference's own flux uncertainty, and per-spectrum RMSE.
+Five bar panels over the eight methods, every method on the grating's flux
+scale (``classical.to_reference_scale``).  The top row: raw MAE, where the
+eight lie within 3% and SR2 leads by 1%; the median integrated line flux
+relative to the reference, where SR2 recovers about 80% and the classical
+deconvolvers up to 120%; and the scale-free MAE, the same comparison with the
+shrinkage route closed.  The bottom row is MAE normalised by the reference's own
+flux uncertainty, and per-spectrum RMSE.
+
+Panel (b) was the amplitude ratio (output std over the reference's) until
+2026-11-30.  On one flux scale that ratio is not a shrinkage measure: a
+correctly scaled, blurred spectrum carries a third of the grating's variance.
 
 These panels replaced the manuscript's global-fidelity table on 2026-10-02, so
 the numbers a reader used to look up there are printed beside the bars of the
@@ -21,10 +25,10 @@ import numpy as np
 
 from .. import paths, style
 from ..data import load_cache
-from ..methods import ORDER, registry
-from ..metrics import mae_scalefree_by_spectrum, std_ratio
+from ..methods import ORDER, line_keys, registry
+from ..metrics import line_flux_ratio, mae_scalefree_by_spectrum, std_ratio
 
-# Figure 4 spells out that the TV method is Wiener-prefiltered; the other
+# Figure 5 spells out that the TV method is Wiener-prefiltered; the other
 # panels have less room and write "TV".
 LABELS = {"TV": "Wiener + TV"}
 
@@ -39,6 +43,7 @@ SEED = 42
 def compute(cache):
     """One row per method, plus the two reference lines the panels draw."""
     reg = registry(label_overrides=LABELS)
+    fit_label = {k: m.label for k, m in registry().items()}
     x_high = cache.x_high
     err_safe, floor, mean_unc = cache.x_high_err_floored()
     rng = np.random.default_rng(SEED)
@@ -77,6 +82,10 @@ def compute(cache):
             "UncNorm_MAE_std": float(np.nanstd(np.nanmean(unc_by_spec[boot], axis=1))),
             "UncNorm_MAE_med": float(np.nanmedian(np.nanmedian(unc_abs, axis=1))),
             "AmpRatio": std_ratio(arr, x_high, cache.valid),
+            # Fit labels are the un-overridden registry labels ("TV", not
+            # "Wiener + TV").
+            "FluxRatio": (line_flux_ratio(cache.fits, fit_label[key], line_keys())
+                          if key != "HR" else 1.0),
             "MAE_scalefree": float(np.nanmean(sf_by_spec)),
             "MAE_scalefree_std": float(np.nanstd(np.nanmean(sf_by_spec[boot], axis=1))),
         })
@@ -153,13 +162,13 @@ def build(cache=None, outdir: Path | None = None) -> Path:
     ax.invert_yaxis()
 
     ax = ax_amp
-    amps = take("AmpRatio")
+    amps = take("FluxRatio")
     ax.barh(y, amps, **bar_kw)
     ax.axvline(1.0, color="black", lw=0.8, ls="--", alpha=0.75)
     annotate(ax, amps, ".2f")
     ax.set_xlim(0.0, max(amps) * 1.3)
-    ax.set_xlabel(r"$\sigma_{\rm method} / \sigma_{\rm HR}$  (dashed: reference)")
-    ax.set_title("(b) Amplitude ratio")
+    ax.set_xlabel(r"Median $F_{\rm method} / F_{\rm HR}$  (dashed: reference)")
+    ax.set_title("(b) Line-flux ratio")
 
     ax = ax_sf
     sfs = take("MAE_scalefree")

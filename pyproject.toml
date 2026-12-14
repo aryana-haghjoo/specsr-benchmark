@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "specsrbench"
-version = "0.2.1"
+version = "0.3.0"
 description = "Benchmarking deep learning against classical deconvolution for galaxy spectral super-resolution"
 readme = "README.md"
 license = { file = "LICENSE" }

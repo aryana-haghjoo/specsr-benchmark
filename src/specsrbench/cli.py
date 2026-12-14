@@ -1,6 +1,6 @@
 """``specsrbench`` -- one entry point for every product in this repository.
 
-    specsrbench figures all              # the six paper figures, from the cache
+    specsrbench figures all              # the seven paper figures, from the cache
     specsrbench figures 4                # just one
     specsrbench build all                # the cache, from JADES DR4 + the Hub
     specsrbench paths                    # where everything is being looked for
@@ -21,7 +21,7 @@ from . import __version__, paths
 def _add_figures(sub):
     p = sub.add_parser("figures", help="Build paper figures from the cache.")
     p.add_argument("which", nargs="+",
-                   help="'all', a figure number (1-6), or a name "
+                   help="'all', a figure number (1-7), or a name "
                         "(toy, qualitative, residuals, mae, per-line-snr, redshift)")
     p.add_argument("--outdir", type=Path, default=None,
                    help="where to write the PDFs (default: figures/)")
