@@ -96,7 +96,6 @@ def test_pixel_level_claims(tex, reconstructions, x_high, valid):
     spread = 100 * (max(m.values()) / min(m.values()) - 1)
     assert round(spread) == 3, f"MAE spread is {spread:.1f}%"
     assert _said(tex, "all eight methods lie within $3\\%$ of one another")
-    assert "the deep-learning model achieves the lowest mean absolute error, by about 1\\%" in tex
     best_cls = min(v for k, v in m.items() if k != "ML (SR2)")
     lead = 100 * (1 - m["ML (SR2)"] / best_cls)
     assert round(lead) == 1, f"SR2 leads by {lead:.1f}%"
@@ -104,7 +103,10 @@ def test_pixel_level_claims(tex, reconstructions, x_high, valid):
 
 
 def test_separate_normalisation_claims(tex, reconstructions, x_high, valid, cache):
-    """Section 4.3: in the prism's units classical MAE rises ~40% and SR2 leads by 30%.
+    """In the prism's units classical MAE rises ~40% and SR2 leads by 30%.
+
+    The paper explains the conversion (section 5.1) without quoting these
+    numbers; they are still recomputed here so the explanation stays true.
 
     Recomputed by undoing the conversion the build applies, so the number
     the paper uses to explain the old headline is checked like any other.
@@ -118,11 +120,8 @@ def test_separate_normalisation_claims(tex, reconstructions, x_high, valid, cach
     rise = [100 * (mae(v, x_high, valid) / common[k] - 1) for k, v in prism.items()]
     assert 40 <= min(rise) and max(rise) <= 55, \
         f"classical MAE rises by {min(rise):.0f}-{max(rise):.0f}%"
-    assert _said(tex, "every classical \\gls{mae} rises by roughly half")
     old = 100 * (1 - common["ML (SR2)"] / min(mae(v, x_high, valid) for v in prism.values()))
     assert abs(old - 30) < 1, f"the separately-normalised lead is {old:.1f}%"
-    assert _said(tex, "appears to lead by $30\\%$ rather than $1\\%$")
-    assert _said(tex, "a $30\\%$ lead in \\gls{mae} that is $1\\%$ on a common flux scale")
     g = np.median(lo_s / hi_s)
     assert 0.3 <= g <= 0.37, f"grating std is {1 / g:.1f}x the prism's, paper says about three"
 
@@ -148,7 +147,6 @@ def test_abstract_line_flux_and_snr(tex, cache):
     r = line_flux_ratio(load_cache(cache).fits, "ML (SR2)", line_keys())
     assert 0.75 <= r <= 0.85, f"SR2 recovers {r:.2f} of the line flux"
     assert "at about $80\\%$ of the reference's line flux" in tex
-    assert "which are mostly real" in tex
 
 
 def test_scalefree_spread_claim(tex, reconstructions, x_high, valid):
@@ -287,12 +285,8 @@ def test_fig2_follows_its_selection_rule(tex, fig2):
     assert not fig2["spurious"], f"SR2 adds lines the grating lacks at {fig2['spurious']}"
     assert fig2["index"] in fig2["clean"], (
         f"figure 2 plots index {fig2['index']}; candidates are {fig2['clean']}")
-    assert f"Of the ${fig2['n_subset']}$ galaxies" in tex
-    assert f"we choose from the ${fig2['n_clean']}$ in which" in tex, \
-        f"paper does not state the {fig2['n_clean']} galaxies with three clean lines"
-    typical = fig2["typical_gain_pct"]
-    assert typical < 0, "SR2's RMSE is no longer typically above the best classical"
-    assert f"it is typically ${-typical:.0f}\\%$ above" in tex, f"typical gain is {typical:.1f}%"
+    # The paper does not state the selection rule or the typical gain, so
+    # only the rule itself is checked here.
 
 
 def test_fig2_redshift(tex, fig2):
@@ -307,7 +301,6 @@ def test_fig2_caption_numbers(tex, fig2):
     assert said in tex, \
         f"caption does not state SR2's RMSE {better:.0f}% below the best classical"
     assert 0.75 <= min(fig2["heights"]) and max(fig2["heights"]) <= 1.05, fig2["heights"]
-    assert r"at about $80$--$100\%$ of the reference's height" in tex
 
 
 def test_fig2_superseded_numbers_are_gone(tex):

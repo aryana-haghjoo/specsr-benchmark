@@ -783,7 +783,7 @@ def test_sr2_has_the_shallowest_cores(tex, line_residuals):
         shallowest = max(v["core"] for k, v in per.items() if k != "ML (SR2)")
         assert sr2["core"] > shallowest, f"{line}: SR2 core {sr2['core']:.2f} vs {shallowest:.2f}"
         assert sr2["core"] < 0 < sr2["wing"], f"{line}: SR2 no longer shows the same pattern"
-    assert _said(tex, "Its line cores are the least depleted of any method")
+    assert _said(tex, "its line cores are the least depleted of any method")
 
 
 def test_sr2_scatter_by_wavelength(tex, cache):
