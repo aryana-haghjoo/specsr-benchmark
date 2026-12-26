@@ -2,7 +2,7 @@
 
 [![arXiv](https://img.shields.io/badge/arXiv-2603.18357-b31b1b.svg?logo=arxiv)](https://arxiv.org/abs/2603.18357)
 [![ADS](https://img.shields.io/badge/NASA%20ADS-2603.18357-0b3d91?logo=nasa&logoColor=white)](https://ui.adsabs.harvard.edu/abs/arXiv:2603.18357)
-[![DOI](https://zenodo.org/badge/1346826576.svg)](https://doi.org/10.5281/zenodo.22104971)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.22104971.svg)](https://doi.org/10.5281/zenodo.22104971)
 [![Zenodo downloads](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fzenodo.org%2Fapi%2Frecords%2F22104971&query=%24.stats.downloads&label=Zenodo%20downloads&color=1682d4)](https://doi.org/10.5281/zenodo.22104971)
 [![Zenodo views](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fzenodo.org%2Fapi%2Frecords%2F22104971&query=%24.stats.views&label=Zenodo%20views&color=1682d4)](https://doi.org/10.5281/zenodo.22104971)
 [![Software Heritage](https://archive.softwareheritage.org/badge/origin/https://github.com/aryana-haghjoo/specsr-benchmark/)](https://archive.softwareheritage.org/browse/origin/?origin_url=https://github.com/aryana-haghjoo/specsr-benchmark)
