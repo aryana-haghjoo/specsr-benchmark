@@ -1,64 +1,34 @@
+<div align="center">
+
 # specsrbench
-
-[![arXiv](https://img.shields.io/badge/arXiv-2603.18357-b31b1b.svg?logo=arxiv)](https://arxiv.org/abs/2603.18357)
-[![ADS](https://img.shields.io/badge/NASA%20ADS-2603.18357-0b3d91?logo=nasa&logoColor=white)](https://ui.adsabs.harvard.edu/abs/arXiv:2603.18357)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.22104971.svg)](https://doi.org/10.5281/zenodo.22104971)
-[![Zenodo downloads](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fzenodo.org%2Fapi%2Frecords%2F22104971&query=%24.stats.downloads&label=Zenodo%20downloads&color=1682d4)](https://doi.org/10.5281/zenodo.22104971)
-[![Zenodo views](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fzenodo.org%2Fapi%2Frecords%2F22104971&query=%24.stats.views&label=Zenodo%20views&color=1682d4)](https://doi.org/10.5281/zenodo.22104971)
-[![Software Heritage](https://archive.softwareheritage.org/badge/origin/https://github.com/aryana-haghjoo/specsr-benchmark/)](https://archive.softwareheritage.org/browse/origin/?origin_url=https://github.com/aryana-haghjoo/specsr-benchmark)
-[![Cite this](https://img.shields.io/badge/cite-CITATION.cff-blueviolet)](https://github.com/aryana-haghjoo/specsr-benchmark/blob/main/CITATION.cff)
-
-[![PyPI](https://img.shields.io/pypi/v/specsrbench?logo=pypi&logoColor=white)](https://pypi.org/project/specsrbench/)
-[![Python versions](https://img.shields.io/pypi/pyversions/specsrbench?logo=python&logoColor=white)](https://pypi.org/project/specsrbench/)
-[![Status](https://img.shields.io/pypi/status/specsrbench)](https://pypi.org/project/specsrbench/)
-[![Wheel](https://img.shields.io/pypi/wheel/specsrbench)](https://pypi.org/project/specsrbench/)
-[![Format](https://img.shields.io/pypi/format/specsrbench)](https://pypi.org/project/specsrbench/)
-[![Implementation](https://img.shields.io/pypi/implementation/specsrbench)](https://pypi.org/project/specsrbench/)
-[![Downloads per month](https://img.shields.io/pypi/dm/specsrbench?label=downloads)](https://pypistats.org/packages/specsrbench)
-[![Total downloads](https://static.pepy.tech/badge/specsrbench)](https://pepy.tech/projects/specsrbench)
-[![License: MIT](https://img.shields.io/github/license/aryana-haghjoo/specsr-benchmark)](https://github.com/aryana-haghjoo/specsr-benchmark/blob/main/LICENSE)
-
-[![tests](https://github.com/aryana-haghjoo/specsr-benchmark/actions/workflows/tests.yml/badge.svg)](https://github.com/aryana-haghjoo/specsr-benchmark/actions/workflows/tests.yml)
-[![Deploy docs](https://github.com/aryana-haghjoo/specsr-benchmark/actions/workflows/docs.yml/badge.svg)](https://github.com/aryana-haghjoo/specsr-benchmark/actions/workflows/docs.yml)
-[![Publish to PyPI](https://github.com/aryana-haghjoo/specsr-benchmark/actions/workflows/publish.yml/badge.svg)](https://github.com/aryana-haghjoo/specsr-benchmark/actions/workflows/publish.yml)
-[![Documentation](https://img.shields.io/badge/docs-github.io-brightgreen?logo=readthedocs&logoColor=white)](https://aryana-haghjoo.github.io/specsr-benchmark/)
-[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
-[![Tested with pytest](https://img.shields.io/badge/tested%20with-pytest-0a9edc?logo=pytest&logoColor=white)](https://pytest.org)
-[![Docs by Sphinx](https://img.shields.io/badge/made%20with-Sphinx-000000?logo=sphinx&logoColor=white)](https://www.sphinx-doc.org)
-
-[![Tutorial: quickstart](https://img.shields.io/badge/tutorial-quickstart-f37626?logo=jupyter&logoColor=white)](https://github.com/aryana-haghjoo/specsr-benchmark/blob/main/tutorials_for_user/01_quickstart.ipynb)
-[![Tutorial data](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-tutorial%20data-yellow)](https://huggingface.co/datasets/aryana-haghjoo/specsr-benchmark)
-[![Tutorial data downloads](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fhuggingface.co%2Fapi%2Fdatasets%2Faryana-haghjoo%2Fspecsr-benchmark&query=%24.downloads&label=%F0%9F%A4%97%20tutorial%20data%20downloads/month&color=yellow)](https://huggingface.co/datasets/aryana-haghjoo/specsr-benchmark)
-
-[![NumPy](https://img.shields.io/badge/NumPy-013243?logo=numpy&logoColor=white)](https://numpy.org)
-[![SciPy](https://img.shields.io/badge/SciPy-8caae6?logo=scipy&logoColor=white)](https://scipy.org)
-[![Matplotlib](https://img.shields.io/badge/Matplotlib-11557c)](https://matplotlib.org)
-[![pandas](https://img.shields.io/badge/pandas-150458?logo=pandas&logoColor=white)](https://pandas.pydata.org)
-[![scikit-image](https://img.shields.io/badge/scikit--image-f7931e)](https://scikit-image.org)
-[![PyWavelets](https://img.shields.io/badge/PyWavelets-4b8bbe)](https://pywavelets.readthedocs.io)
-[![JWST](https://img.shields.io/badge/telescope-JWST-1a1a4b?logo=nasa&logoColor=white)](https://webbtelescope.org)
-
-[![Release](https://img.shields.io/github/v/release/aryana-haghjoo/specsr-benchmark?logo=github)](https://github.com/aryana-haghjoo/specsr-benchmark/releases)
-[![Release date](https://img.shields.io/github/release-date/aryana-haghjoo/specsr-benchmark)](https://github.com/aryana-haghjoo/specsr-benchmark/releases)
-[![Commits since release](https://img.shields.io/github/commits-since/aryana-haghjoo/specsr-benchmark/latest)](https://github.com/aryana-haghjoo/specsr-benchmark/commits/main)
-[![Last commit](https://img.shields.io/github/last-commit/aryana-haghjoo/specsr-benchmark)](https://github.com/aryana-haghjoo/specsr-benchmark/commits/main)
-[![Commit activity](https://img.shields.io/github/commit-activity/y/aryana-haghjoo/specsr-benchmark)](https://github.com/aryana-haghjoo/specsr-benchmark/pulse)
-[![Contributors](https://img.shields.io/github/contributors/aryana-haghjoo/specsr-benchmark)](https://github.com/aryana-haghjoo/specsr-benchmark/graphs/contributors)
-[![Top language](https://img.shields.io/github/languages/top/aryana-haghjoo/specsr-benchmark)](https://github.com/aryana-haghjoo/specsr-benchmark/search?l=python)
-[![Languages](https://img.shields.io/github/languages/count/aryana-haghjoo/specsr-benchmark)](https://github.com/aryana-haghjoo/specsr-benchmark)
-[![Code size](https://img.shields.io/github/languages/code-size/aryana-haghjoo/specsr-benchmark)](https://github.com/aryana-haghjoo/specsr-benchmark)
-[![Repository size](https://img.shields.io/github/repo-size/aryana-haghjoo/specsr-benchmark)](https://github.com/aryana-haghjoo/specsr-benchmark)
-
-[![Stars](https://img.shields.io/github/stars/aryana-haghjoo/specsr-benchmark?style=social)](https://github.com/aryana-haghjoo/specsr-benchmark)
-[![Forks](https://img.shields.io/github/forks/aryana-haghjoo/specsr-benchmark?style=social)](https://github.com/aryana-haghjoo/specsr-benchmark/forks)
-[![Watchers](https://img.shields.io/github/watchers/aryana-haghjoo/specsr-benchmark?style=social)](https://github.com/aryana-haghjoo/specsr-benchmark)
-[![Open issues](https://img.shields.io/github/issues/aryana-haghjoo/specsr-benchmark)](https://github.com/aryana-haghjoo/specsr-benchmark/issues)
-[![Closed issues](https://img.shields.io/github/issues-closed/aryana-haghjoo/specsr-benchmark)](https://github.com/aryana-haghjoo/specsr-benchmark/issues?q=is%3Aissue+is%3Aclosed)
-[![Open pull requests](https://img.shields.io/github/issues-pr/aryana-haghjoo/specsr-benchmark)](https://github.com/aryana-haghjoo/specsr-benchmark/pulls)
-[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](https://github.com/aryana-haghjoo/specsr-benchmark/pulls)
 
 **Benchmarking deep learning against classical deconvolution for galaxy
 spectral super-resolution.**
+
+[![arXiv](https://img.shields.io/badge/arXiv-2603.18357-b31b1b?logo=arxiv&logoColor=white)](https://arxiv.org/abs/2603.18357)
+[![NASA ADS](https://img.shields.io/badge/ADS-2603.18357-b31b1b?logo=nasa&logoColor=white)](https://ui.adsabs.harvard.edu/abs/arXiv:2603.18357)
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.22104971-b31b1b?logo=doi&logoColor=white)](https://doi.org/10.5281/zenodo.22104971)
+[![Cite](https://img.shields.io/badge/cite-CITATION.cff-b31b1b)](https://github.com/aryana-haghjoo/specsr-benchmark/blob/main/CITATION.cff) <br>
+[![PyPI](https://img.shields.io/pypi/v/specsrbench?logo=pypi&logoColor=white&label=PyPI&color=2563a8)](https://pypi.org/project/specsrbench/)
+[![Python](https://img.shields.io/pypi/pyversions/specsrbench?logo=python&logoColor=white&label=Python&color=2563a8)](https://pypi.org/project/specsrbench/)
+[![Downloads](https://img.shields.io/pepy/dt/specsrbench?label=downloads&color=2563a8)](https://pepy.tech/projects/specsrbench)
+[![License: MIT](https://img.shields.io/badge/license-MIT-2563a8)](https://github.com/aryana-haghjoo/specsr-benchmark/blob/main/LICENSE) <br>
+[![Tests](https://img.shields.io/github/actions/workflow/status/aryana-haghjoo/specsr-benchmark/tests.yml?branch=main&logo=github&label=tests)](https://github.com/aryana-haghjoo/specsr-benchmark/actions/workflows/tests.yml)
+[![Docs](https://img.shields.io/badge/docs-online-4c1?logo=readthedocs&logoColor=white)](https://aryana-haghjoo.github.io/specsr-benchmark/)
+[![Ruff](https://img.shields.io/badge/linted%20with-Ruff-4c1?logo=ruff&logoColor=white)](https://github.com/astral-sh/ruff)
+[![Last commit](https://img.shields.io/github/last-commit/aryana-haghjoo/specsr-benchmark?logo=github&label=last%20commit&color=4c1)](https://github.com/aryana-haghjoo/specsr-benchmark/commits/main) <br>
+[![Tutorial](https://img.shields.io/badge/tutorial-notebook-c98a00?logo=jupyter&logoColor=white)](https://github.com/aryana-haghjoo/specsr-benchmark/blob/main/tutorials_for_user/01_quickstart.ipynb)
+[![Tutorial data](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-tutorial%20data-c98a00)](https://huggingface.co/datasets/aryana-haghjoo/specsr-benchmark)
+[![Telescope](https://img.shields.io/badge/telescope-JWST-c98a00?logo=nasa&logoColor=white)](https://webbtelescope.org)
+[![GitHub stars](https://img.shields.io/github/stars/aryana-haghjoo/specsr-benchmark?style=flat&logo=github&label=stars&color=c98a00)](https://github.com/aryana-haghjoo/specsr-benchmark) <br>
+[![NumPy](https://img.shields.io/badge/NumPy-34495e?logo=numpy&logoColor=white)](https://numpy.org)
+[![SciPy](https://img.shields.io/badge/SciPy-34495e?logo=scipy&logoColor=white)](https://scipy.org)
+[![pandas](https://img.shields.io/badge/pandas-34495e?logo=pandas&logoColor=white)](https://pandas.pydata.org)
+[![scikit-image](https://img.shields.io/badge/scikit--image-34495e?logo=scikitimage&logoColor=white)](https://scikit-image.org)
+
+</div>
+
+---
 
 ![Seven classical deconvolution methods on a 1-D toy problem, each panel showing one method's reconstruction against the known truth](https://raw.githubusercontent.com/aryana-haghjoo/specsr-benchmark/main/docs/_static/fig_classical_toy.png)
 
